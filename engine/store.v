@@ -2,6 +2,7 @@ module engine
 
 import mahdirir.fluxdl.session
 import mahdirir.fluxdl.transfer
+import mahdirir.fluxdl.util
 import os
 
 // next_gid mints the zero-padded row id. The caller holds e.mu.
@@ -67,7 +68,10 @@ pub fn (mut e Engine) load_session(path string) int {
 		if out == '' {
 			out = name_for(entry.uri)
 		}
-		mut done := (entry.options['fluxdm-done'] or { '0' }).i64()
+		// A session file is untrusted input: String.i64 stops at the first
+		// non-digit, so '12x' would silently become 12.
+		raw_done := entry.options['fluxdm-done'] or { '' }
+		mut done := if util.all_digits(raw_done) { raw_done.i64() } else { i64(0) }
 		if kind in [.url, .media] {
 			file := os.join_path(dir, out)
 			if !os.exists(file) || os.file_size(file) < done {

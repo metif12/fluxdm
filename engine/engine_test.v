@@ -2,6 +2,7 @@ module engine
 
 import mahdirir.fluxdl.checksum
 import mahdirir.fluxdl.plan
+import mahdirir.fluxdl.session
 import mahdirir.fluxdl.transfer
 import os
 import time
@@ -253,4 +254,52 @@ fn test_pause_a_waiting_row_keeps_it_from_starting() {
 		}
 	}
 	assert status == .complete, '${status}'
+}
+
+fn test_the_queue_refuses_to_grow_past_its_cap() {
+	mut e := new_engine(Config{
+		dir:             scratch_dir('cap')
+		fetcher_factory: fast_factory
+	})
+	e.order = []string{len: max_items}
+	e.add_url('fake://over.bin') or {
+		assert err.msg().contains('queue full'), err.msg()
+		return
+	}
+	assert false, 'the queue cap must reject a new row'
+}
+
+fn test_session_ignores_a_garbage_resume_offset() {
+	dir := scratch_dir('session-garbage')
+	path := os.join_path(dir, 'session.txt')
+	os.write_file(os.join_path(dir, 'kept.bin'), '0123456789012345678901234567890') or {
+		panic(err.msg())
+	}
+	entries := [session.Entry{
+		uri:     'fake://kept.bin'
+		options: {
+			'dir':         dir
+			'out':         'kept.bin'
+			'fluxdm-done': '12x'
+		}
+	}]
+	session.save(path, entries) or { panic(err.msg()) }
+	mut e := new_engine(Config{
+		dir:             dir
+		max_concurrent:  1
+		fetcher_factory: veryslow_factory
+	})
+	assert e.load_session(path) == 1
+	snap := e.snapshot()
+	mut offset := i64(-1)
+	if snap.items.len > 0 {
+		e.mu.lock()
+		if snap.items[0].id in e.items {
+			it := e.items[snap.items[0].id] or { panic('row vanished') }
+			offset = it.resume_at
+		}
+		e.mu.unlock()
+	}
+	assert offset == 0, 'a garbage offset must not be trusted: ${offset}'
+	e.shutdown(2000)
 }

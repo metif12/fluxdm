@@ -16,6 +16,10 @@ import os
 import sync
 import time
 
+// max_items bounds the queue like fluxdl's RPC cap: a session file or a paste
+// loop must not grow memory without limit.
+const max_items = 10000
+
 // FetcherFactory replaces the real transports in tests. It receives the live
 // sink and cancel token so a fake can behave like a real fetcher.
 pub type FetcherFactory = fn (url string, live &transfer.LiveProgress, cancel &transfer.Cancel) &transfer.Fetcher
@@ -135,6 +139,10 @@ pub fn (mut e Engine) add_magnet(uri string) !string {
 
 fn (mut e Engine) add_item(kind Kind, uris []string) !string {
 	e.mu.lock()
+	if e.order.len >= max_items {
+		e.mu.unlock()
+		return error('engine: queue full')
+	}
 	gid := e.next_gid()
 	name := name_for(uris[0])
 	item := &Item{
