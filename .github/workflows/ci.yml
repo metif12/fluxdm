@@ -1,0 +1,29 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: vlang/setup-v@v1.7
+        with:
+          # fluxdl's torrent module needs net.utp, which is newer than the
+          # last V release, so CI follows the default branch.
+          check-latest: true
+      - name: Install dependencies
+        run: |
+          v install mahdirir.fluxdl
+          v install mahdirir.termkit
+      - name: Test
+        run: v test . engine/
+      - name: Build
+        run: v build .
