@@ -177,7 +177,7 @@ fn test_view_wide_and_narrow() {
 	m.width = 100
 	m.height = 30
 	wide := m.view()
-	assert wide.contains('fluxdm v0.2.0'), wide
+	assert wide.contains('fluxdm v0.3.0'), wide
 	assert wide.contains('Active'), wide
 	assert wide.contains('a add'), wide
 	m.width = 60

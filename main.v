@@ -8,7 +8,7 @@ import os
 import time
 
 const app_name = 'fluxdm'
-const app_version = '0.2.0'
+const app_version = '0.3.0'
 // rail_width is the section sidebar's column count on wide terminals.
 const rail_width = 22
 

@@ -10,7 +10,7 @@ HLS/DASH, BitTorrent and Metalink all land in the same window, with
 pause/resume, mirror failover, safe resume and a queue that survives restarts.
 
 ```
- fluxdm v0.2.0                                        ↓ 8.4 MiB/s  ▁▂▄▆█   3 waiting
+ fluxdm v0.3.0                                        ↓ 8.4 MiB/s  ▁▂▄▆█   3 waiting
 ──────────────────────────────────────────────────────────────────────────────────────────
  ▸ Active       2     > ubuntu-24.04.iso    ███████████░░░  68%   684MiB/1.0GiB  4.2MiB/s
    Waiting      3       debian-12.iso       ████░░░░░░░░░░  23%   120MiB/520MiB  2.1MiB/s
