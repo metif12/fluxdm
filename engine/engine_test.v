@@ -33,6 +33,12 @@ fn (f FakeFetcher) fetch(_url string, seg plan.Segment, path string) !i64 {
 	if f.delay_ms > 0 {
 		time.sleep(f.delay_ms * time.millisecond)
 	}
+	if f.cancel != unsafe { nil } {
+		mut c := f.cancel
+		if c.is_stopped() {
+			return error('fake: cancelled')
+		}
+	}
 	if f.fail {
 		return error('fake: segment failed')
 	}
@@ -226,7 +232,15 @@ fn test_remove_while_active_drops_the_row_and_file() {
 	e.remove(gid, true)
 	assert e.wait_idle(5000), 'the cancelled worker did not exit'
 	assert e.snapshot().items.len == 0, 'the row is gone'
-	assert !os.exists(path), 'the file is gone'
+	mut gone := false
+	for _ in 0 .. 200 {
+		if !os.exists(path) {
+			gone = true
+			break
+		}
+		time.sleep(5 * time.millisecond)
+	}
+	assert gone, 'the file is gone'
 }
 
 fn test_pause_a_waiting_row_keeps_it_from_starting() {
@@ -324,4 +338,31 @@ fn test_reorder_moves_a_waiting_row() {
 	assert after == [c, b], '${after}'
 	assert !e.reorder(c, -1), 'the first waiting row cannot move up'
 	e.shutdown(2000)
+}
+
+fn test_pause_and_immediate_resume_does_not_race_the_old_worker() {
+	mut e := new_engine(Config{
+		dir:             scratch_dir('pause-resume-race')
+		max_concurrent:  3
+		fetcher_factory: veryslow_factory
+	})
+	gid := e.add_url('fake://race.bin')!
+	time.sleep(20 * time.millisecond)
+	e.pause(gid)
+	// The old worker is still sleeping in its fetches: starting a second one
+	// now lets the old failure clobber the new run.
+	e.resume(gid)
+	mut status := Status.queued
+	for _ in 0 .. 1000 {
+		for it in e.snapshot().items {
+			if it.id == gid {
+				status = it.status
+			}
+		}
+		if status == .complete || status == .failed {
+			break
+		}
+		time.sleep(10 * time.millisecond)
+	}
+	assert status == .complete, '${status}'
 }

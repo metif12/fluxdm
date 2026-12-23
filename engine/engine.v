@@ -180,6 +180,13 @@ fn (mut e Engine) pump() {
 		if gid !in e.items {
 			continue
 		}
+		if gid in e.active {
+			// The previous worker for this row is still winding down after a
+			// pause. Starting another one would let the old worker's failure
+			// mark the new run failed. Wait for its finish to pump again.
+			e.queued.insert(0, gid)
+			break
+		}
 		mut it := e.items[gid] or { continue }
 		if it.status != .queued {
 			continue
@@ -399,23 +406,23 @@ fn (mut e Engine) finish(gid string, value i64, failure string, prefix i64) {
 			it.status = .failed
 			e.history_dirty = true
 		}
-		e.mu.unlock()
-		e.pump()
-		return
-	}
-	_ = value
-	it.done = if it.total > 0 { it.total } else { done_now }
-	it.resume_at = prefix
-	it.error = ''
-	if it.status == .active {
-		it.status = .complete
-		it.resume_at = it.total
-		e.history_dirty = true
-		// A media transfer learns its length only by fetching it.
-		if it.total == 0 {
-			it.total = done_now
+	} else {
+		_ = value
+		it.done = if it.total > 0 { it.total } else { done_now }
+		it.resume_at = prefix
+		it.error = ''
+		if it.status == .active {
+			it.status = .complete
+			it.resume_at = it.total
+			e.history_dirty = true
+			// A media transfer learns its length only by fetching it.
+			if it.total == 0 {
+				it.total = done_now
+			}
 		}
 	}
+	// A removed row is dropped on either outcome: a failed worker must not
+	// leave the row or its file behind.
 	if it.status == .removed {
 		drop = true
 		if it.delete_file {
