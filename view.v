@@ -162,7 +162,13 @@ fn (m &Model) list_width() int {
 }
 
 fn (m &Model) row_line(item engine.ItemSnapshot, selected bool) string {
-	marker := if selected { '> ' } else { '  ' }
+	marker := if selected {
+		'> '
+	} else if m.marked[item.id] or { false } {
+		'* '
+	} else {
+		'  '
+	}
 	status := status_style(item.status).apply(pad(item.status.label(), 7))
 	pct := if item.total > 0 { int(item.done * 100 / item.total) } else { 0 }
 	lw := m.list_width()
@@ -212,6 +218,14 @@ fn (m &Model) list_lines(height int) []string {
 }
 
 fn (m &Model) detail_lines() []string {
+	if m.show_log {
+		mut out := [' log (L to close)']
+		n := if m.events.len > 3 { 3 } else { m.events.len }
+		for i in 0 .. n {
+			out << ' ' + m.events[m.events.len - n + i]
+		}
+		return out
+	}
 	item := m.selected_item() or { return [' select a download to see its details'] }
 	mut out := []string{}
 	out << ' ' + style.Style{ attrs: style.attr_bold }.apply(item.name)
@@ -253,7 +267,7 @@ fn (m &Model) footer_line() string {
 	if m.status != '' {
 		return m.status
 	}
-	return 'a add · p pause/resume · x remove · X delete · r retry · s sort · / filter · ? help · q quit'
+	return 'a add · p pause/resume · x remove · v mark · L log · s sort · / filter · ? help · q quit'
 }
 
 // box draws a bordered panel of the given width.
@@ -294,7 +308,7 @@ fn (m &Model) modal_lines() ?[]string {
 			'd  remove and delete the file',
 			'n  cancel',
 		]
-		return box('Remove ${pending.name}?', body, m.width - 4)
+		return box('Remove ${pending.label}?', body, m.width - 4)
 	}
 	if m.show_help {
 		body := [
@@ -303,6 +317,8 @@ fn (m &Model) modal_lines() ?[]string {
 			'j / k      move',
 			'a          add a download',
 			'p          pause or resume',
+			'v / V      mark a row / clear marks',
+			'L          toggle the event log',
 			'x / X      remove / remove and delete',
 			'r          retry',
 			'J / K      move a waiting row',

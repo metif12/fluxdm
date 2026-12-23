@@ -249,3 +249,41 @@ fn test_open_target_only_returns_existing_paths() {
 	assert open_target(file, true) or { '' } == dir
 	assert open_target(os.join_path(dir, 'missing.bin'), false) == none
 }
+
+fn test_marks_apply_actions_in_bulk() {
+	mut m := new_test_model()
+	mut eng := m.engine
+	eng.add_url('fake://b0.bin')!
+	eng.add_url('fake://b1.bin')!
+	eng.add_url('fake://b2.bin')!
+	mut p := start(m)
+	press(mut p, termkit.key_tab)
+	press(mut p, 'v')
+	press(mut p, 'v')
+	assert m.marked.len == 2, '${m.marked.len}'
+	press(mut p, 'p')
+	for item in m.snap.items {
+		if item.name in ['b0.bin', 'b1.bin'] {
+			assert item.status == .paused, '${item.name}: ${item.status}'
+		}
+	}
+	press(mut p, 'V')
+	assert m.marked.len == 0
+}
+
+fn test_log_pane_records_events() {
+	mut m := new_test_model()
+	mut eng := m.engine
+	eng.add_url('fake://logged.bin')!
+	mut p := start(m)
+	press(mut p, termkit.key_tab)
+	press(mut p, 'p')
+	assert m.events.len > 0, '${m.events}'
+	last := m.events[m.events.len - 1]
+	press(mut p, 'L')
+	view := m.view()
+	assert view.contains('log (L to close)'), view
+	assert view.contains(last), view
+	press(mut p, 'L')
+	assert !m.view().contains('log (L to close)')
+}

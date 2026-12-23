@@ -92,7 +92,9 @@ row reaches `complete`.
 | `a` | add a URL, magnet, `.torrent` or Metalink path |
 | `/` | filter the current section (`esc` clears while editing) |
 | `enter` | queue what was typed (`esc` cancels) |
-| `p` | pause / resume the selected row |
+| `p` | pause / resume the selected row (or all marked rows) |
+| `v` / `V` | mark a row / clear all marks |
+| `L` | toggle the event log pane |
 | `x` / `X` | remove the row / remove and delete its file |
 | `y` / `d` / `n` | in the remove prompt: keep file / delete file / cancel |
 | `r` | retry a failed row |
