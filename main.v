@@ -37,8 +37,8 @@ enum SortMode {
 
 // PendingRemove is a destructive action waiting for y/d/n.
 struct PendingRemove {
-	id   string
-	name string
+	ids   []string
+	label string
 }
 
 // Model is the MVU state. The engine is shared with workers; everything else
@@ -69,6 +69,10 @@ mut:
 	settings       Settings
 	settings_panel SettingsPanel
 	pending        ?PendingRemove
+	marked         map[string]bool
+	events         []string
+	show_log       bool
+	last_status    map[string]engine.Status
 }
 
 // tick_msg is the polling tick: one engine snapshot per tick.
@@ -108,6 +112,8 @@ fn (mut m Model) init() termkit.Cmd {
 	m.filter_input.blur()
 	m.prev_done = map[string]i64{}
 	m.speeds = map[string]f64{}
+	m.marked = map[string]bool{}
+	m.last_status = map[string]engine.Status{}
 	m.last_tick = time.now().unix_milli()
 	if m.engine != unsafe { nil } {
 		mut eng := m.engine
@@ -126,6 +132,14 @@ fn (mut m Model) init() termkit.Cmd {
 	}
 	m.refresh()
 	return termkit.every(1, 200 * time.millisecond, tick_msg)
+}
+
+// log_event appends to the bounded event log shown by `L`.
+fn (mut m Model) log_event(text string) {
+	m.events << text
+	if m.events.len > 200 {
+		m.events.delete(0)
+	}
 }
 
 // refresh copies one engine snapshot, derives speed per row and keeps a short
@@ -154,6 +168,12 @@ fn (mut m Model) refresh() {
 			m.speeds[item.id] = speed
 			m.prev_done[item.id] = item.done
 			total += speed
+			previous_status := m.last_status[item.id] or { item.status }
+			if item.status != previous_status
+				&& (item.status == .complete || item.status == .failed) {
+				m.log_event('${item.name}: ${item.status.label()}')
+			}
+			m.last_status[item.id] = item.status
 		}
 	}
 	m.speed_history << total
@@ -313,6 +333,7 @@ fn (mut m Model) submit_input() {
 		return
 	}
 	m.status = 'added ${raw}'
+	m.log_event('added ${raw}')
 	m.input.value = ''
 	m.input.position = 0
 	m.adding = false
@@ -325,33 +346,75 @@ fn (mut m Model) submit_input() {
 	m.select_id(gid)
 }
 
-fn (mut m Model) toggle_selected() {
+// targets returns the marked rows, or the row under the cursor when none is
+// marked, so every action works the same in single and bulk mode.
+fn (m &Model) targets() []engine.ItemSnapshot {
+	mut out := []engine.ItemSnapshot{}
+	for item in m.snap.items {
+		if m.marked[item.id] or { false } {
+			out << item
+		}
+	}
+	if out.len == 0 {
+		if item := m.selected_item() {
+			out << item
+		}
+	}
+	return out
+}
+
+// mark_selected toggles a mark and steps down, so marking a run is v v v.
+fn (mut m Model) mark_selected() {
 	item := m.selected_item() or { return }
+	if m.marked[item.id] or { false } {
+		m.marked.delete(item.id)
+	} else {
+		m.marked[item.id] = true
+	}
+	m.move(1)
+}
+
+fn (mut m Model) toggle_targets() {
+	targets := m.targets()
 	mut eng := m.engine
-	match item.status {
-		.active, .queued {
-			eng.pause(item.id)
+	mut paused := 0
+	mut resumed := 0
+	for item in targets {
+		match item.status {
+			.active, .queued {
+				eng.pause(item.id)
+				paused++
+			}
+			.paused, .failed {
+				eng.resume(item.id)
+				resumed++
+			}
+			else {}
 		}
-		.paused, .failed {
-			eng.resume(item.id)
-		}
-		.complete {
-			m.status = '${item.name} is already complete'
-		}
-		else {}
+	}
+	if paused > 0 {
+		m.log_event('paused ${paused} row(s)')
+	}
+	if resumed > 0 {
+		m.log_event('resumed ${resumed} row(s)')
 	}
 	m.refresh()
 }
 
-fn (mut m Model) retry_selected() {
-	item := m.selected_item() or { return }
-	if item.status != .failed && item.status != .paused {
-		m.status = '${item.name} is not retryable'
-		return
-	}
+fn (mut m Model) retry_targets() {
+	targets := m.targets()
 	mut eng := m.engine
-	eng.retry(item.id)
-	m.status = 'retrying ${item.name}'
+	mut n := 0
+	for item in targets {
+		if item.status == .failed || item.status == .paused {
+			eng.retry(item.id)
+			n++
+		}
+	}
+	m.status = if n > 0 { 'retrying ${n} row(s)' } else { 'nothing to retry' }
+	if n > 0 {
+		m.log_event(m.status)
+	}
 	m.refresh()
 }
 
@@ -360,6 +423,7 @@ fn (mut m Model) reorder_selected(delta int) {
 	item := m.selected_item() or { return }
 	mut eng := m.engine
 	if eng.reorder(item.id, delta) {
+		m.log_event('moved ${item.name}')
 		m.refresh()
 		m.select_id(item.id)
 	} else {
@@ -373,8 +437,10 @@ fn (mut m Model) clear_finished() {
 	ids := m.snap.items.filter(it.status == .complete || it.status == .failed).map(it.id)
 	for id in ids {
 		eng.remove(id, false)
+		m.marked.delete(id)
 	}
 	m.status = 'cleared ${ids.len} finished row(s)'
+	m.log_event(m.status)
 	m.refresh()
 }
 
@@ -435,25 +501,48 @@ fn (mut m Model) apply_settings(s Settings) {
 	eng.config.min_split = s.min_split
 	eng.config.speed_limit = s.speed_limit
 	m.status = 'settings saved'
+	m.log_event(m.status)
 }
 
 fn (mut m Model) request_remove(delete_file bool) {
-	item := m.selected_item() or { return }
-	if item.status == .active || item.status == .queued {
+	targets := m.targets()
+	if targets.len == 0 {
+		return
+	}
+	mut busy := false
+	for item in targets {
+		if item.status == .active || item.status == .queued {
+			busy = true
+		}
+	}
+	if busy {
 		m.pending = PendingRemove{
-			id:   item.id
-			name: item.name
+			ids:   targets.map(it.id)
+			label: if targets.len == 1 { targets[0].name } else { '${targets.len} rows' }
 		}
 		return
 	}
-	m.do_remove(item.id, item.name, delete_file)
+	m.do_remove(targets.map(it.id), delete_file)
 }
 
-fn (mut m Model) do_remove(id string, name string, delete_file bool) {
+fn (mut m Model) do_remove(ids []string, delete_file bool) {
+	if ids.len == 0 {
+		return
+	}
+	mut label := '${ids.len} row(s)'
+	if ids.len == 1 {
+		if item := m.item_by_id(ids[0]) {
+			label = item.name
+		}
+	}
 	mut eng := m.engine
-	eng.remove(id, delete_file)
-	m.status = if delete_file { 'removed and deleted ${name}' } else { 'removed ${name}' }
+	for id in ids {
+		eng.remove(id, delete_file)
+		m.marked.delete(id)
+	}
 	m.pending = none
+	m.status = if delete_file { 'removed and deleted ${label}' } else { 'removed ${label}' }
+	m.log_event(m.status)
 	m.refresh()
 }
 
@@ -492,8 +581,8 @@ fn (mut m Model) save_and_stop() {
 fn (mut m Model) handle_confirm_key(msg termkit.KeyMsg) (termkit.Model, termkit.Cmd) {
 	pending := m.pending or { return m, termkit.no_cmd }
 	match msg.key {
-		'y' { m.do_remove(pending.id, pending.name, false) }
-		'd' { m.do_remove(pending.id, pending.name, true) }
+		'y' { m.do_remove(pending.ids, false) }
+		'd' { m.do_remove(pending.ids, true) }
 		'n', termkit.key_esc { m.pending = none }
 		else {}
 	}
@@ -576,10 +665,13 @@ fn (mut m Model) handle_key(msg termkit.KeyMsg) (termkit.Model, termkit.Cmd) {
 			m.clamp_selection()
 			return m, termkit.no_cmd
 		}
-		'p' { m.toggle_selected() }
+		'p' { m.toggle_targets() }
 		'x' { m.request_remove(false) }
 		'X' { m.request_remove(true) }
-		'r' { m.retry_selected() }
+		'r' { m.retry_targets() }
+		'v' { m.mark_selected() }
+		'V' { m.marked = map[string]bool{} }
+		'L' { m.show_log = !m.show_log }
 		'J' { m.reorder_selected(1) }
 		'K' { m.reorder_selected(-1) }
 		'o' { m.open_selected(false) }
