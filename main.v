@@ -17,21 +17,24 @@ enum Focus {
 // worker threads never touch it, they only update the engine.
 struct Model {
 mut:
-	engine    &engine.Engine = unsafe { nil }
-	snap      engine.Snapshot
-	input     widgets.TextInput
-	help      widgets.Help
-	selected  int
-	focus     Focus
-	adding    bool
-	show_help bool
-	status    string
-	width     int = 80
-	height    int = 24
-	prev_done map[string]i64
-	speeds    map[string]f64
-	last_tick i64
-	session   string
+	engine       &engine.Engine = unsafe { nil }
+	snap         engine.Snapshot
+	input        widgets.TextInput
+	filter_input widgets.TextInput
+	help         widgets.Help
+	selected     int
+	focus        Focus
+	adding       bool
+	filter       string
+	filtering    bool
+	show_help    bool
+	status       string
+	width        int = 80
+	height       int = 24
+	prev_done    map[string]i64
+	speeds       map[string]f64
+	last_tick    i64
+	session      string
 }
 
 // tick_msg is the polling tick: the UI reads one engine snapshot per tick.
@@ -42,8 +45,11 @@ fn tick_msg(_at i64) termkit.Msg {
 fn (mut m Model) init() termkit.Cmd {
 	m.input = widgets.TextInput{ prompt: 'URL: ' }
 	m.input.blur()
+	m.filter_input = widgets.TextInput{ prompt: 'filter: ' }
+	m.filter_input.blur()
 	m.help.bindings = [
 		widgets.Binding{ key: 'a', description: 'add URL, torrent or magnet' },
+		widgets.Binding{ key: '/', description: 'filter the queue' },
 		widgets.Binding{ key: 'p', description: 'pause / resume' },
 		widgets.Binding{ key: 'x', description: 'remove row' },
 		widgets.Binding{ key: 'X', description: 'remove row and file' },
@@ -74,11 +80,7 @@ fn (mut m Model) refresh() {
 	}
 	mut eng := m.engine
 	m.snap = eng.snapshot()
-	if m.snap.items.len == 0 {
-		m.selected = 0
-	} else if m.selected >= m.snap.items.len {
-		m.selected = m.snap.items.len - 1
-	}
+	m.clamp_selection()
 	now := time.now().unix_milli()
 	elapsed := f64(now - m.last_tick) / 1000.0
 	if elapsed > 0 {
@@ -99,12 +101,39 @@ fn (mut m Model) refresh() {
 	m.last_tick = now
 }
 
+// visible_items applies the current filter to the queue snapshot.
+fn (m &Model) visible_items() []engine.ItemSnapshot {
+	needle := m.filter.to_lower()
+	if needle == '' {
+		return m.snap.items
+	}
+	mut out := []engine.ItemSnapshot{}
+	for item in m.snap.items {
+		if item.name.to_lower().contains(needle) || item.uri.to_lower().contains(needle)
+			|| item.status.label().contains(needle) {
+			out << item
+		}
+	}
+	return out
+}
+
+// clamp_selection keeps the cursor inside the filtered list.
+fn (mut m Model) clamp_selection() {
+	n := m.visible_items().len
+	if n == 0 {
+		m.selected = 0
+	} else if m.selected >= n {
+		m.selected = n - 1
+	}
+}
+
 // selected_item returns the row under the cursor.
 fn (m &Model) selected_item() ?engine.ItemSnapshot {
-	if m.selected < 0 || m.selected >= m.snap.items.len {
+	items := m.visible_items()
+	if m.selected < 0 || m.selected >= items.len {
 		return none
 	}
-	return m.snap.items[m.selected]
+	return items[m.selected]
 }
 
 // queue_start is the screen line of the first queue row: one header line and
@@ -123,7 +152,8 @@ fn (m &Model) queue_start_index(height int) int {
 }
 
 fn (mut m Model) move(delta int) {
-	if m.snap.items.len == 0 {
+	n := m.visible_items().len
+	if n == 0 {
 		m.selected = 0
 		return
 	}
@@ -131,8 +161,8 @@ fn (mut m Model) move(delta int) {
 	if m.selected < 0 {
 		m.selected = 0
 	}
-	if m.selected >= m.snap.items.len {
-		m.selected = m.snap.items.len - 1
+	if m.selected >= n {
+		m.selected = n - 1
 	}
 }
 
@@ -219,6 +249,32 @@ fn (mut m Model) handle_input_key(msg termkit.KeyMsg) (termkit.Model, termkit.Cm
 	return m, termkit.no_cmd
 }
 
+fn (mut m Model) handle_filter_key(msg termkit.KeyMsg) (termkit.Model, termkit.Cmd) {
+	match msg.key {
+		termkit.key_enter {
+			m.filtering = false
+			m.filter_input.blur()
+			m.focus = .queue
+			return m, termkit.no_cmd
+		}
+		termkit.key_esc {
+			m.filtering = false
+			m.filter = ''
+			m.filter_input.value = ''
+			m.filter_input.position = 0
+			m.filter_input.blur()
+			m.focus = .queue
+			m.clamp_selection()
+			return m, termkit.no_cmd
+		}
+		else {}
+	}
+	m.filter_input.update(msg)
+	m.filter = m.filter_input.value
+	m.clamp_selection()
+	return m, termkit.no_cmd
+}
+
 fn (mut m Model) handle_queue_key(msg termkit.KeyMsg) (termkit.Model, termkit.Cmd) {
 	match msg.key {
 		'q' {
@@ -230,6 +286,11 @@ fn (mut m Model) handle_queue_key(msg termkit.KeyMsg) (termkit.Model, termkit.Cm
 			m.focus = .input
 			m.input.focus()
 		}
+		'/' {
+			m.filtering = true
+			m.focus = .input
+			m.filter_input.focus()
+		}
 		'j', termkit.key_down {
 			m.move(1)
 		}
@@ -240,8 +301,9 @@ fn (mut m Model) handle_queue_key(msg termkit.KeyMsg) (termkit.Model, termkit.Cm
 			m.selected = 0
 		}
 		termkit.key_end {
-			if m.snap.items.len > 0 {
-				m.selected = m.snap.items.len - 1
+			n := m.visible_items().len
+			if n > 0 {
+				m.selected = n - 1
 			}
 		}
 		'p' {
@@ -282,7 +344,7 @@ fn (mut m Model) handle_mouse(msg termkit.MouseMsg) {
 				return
 			}
 			index := m.queue_start_index(m.queue_height()) + row
-			if index >= 0 && index < m.snap.items.len {
+			if index >= 0 && index < m.visible_items().len {
 				m.selected = index
 			}
 		}
@@ -298,6 +360,9 @@ fn (mut m Model) update(msg termkit.Msg) (termkit.Model, termkit.Cmd) {
 			}
 			if m.adding {
 				return m.handle_input_key(msg)
+			}
+			if m.filtering {
+				return m.handle_filter_key(msg)
 			}
 			return m.handle_queue_key(msg)
 		}

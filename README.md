@@ -47,6 +47,7 @@ row reaches `complete`.
 |---|---|
 | `j` / `k`, arrows | move the selection |
 | `a` | add a URL, magnet, `.torrent` or Metalink path |
+| `/` | filter the queue (`esc` clears while editing) |
 | `enter` | queue what was typed (`esc` cancels) |
 | `p` | pause / resume the selected row |
 | `x` / `X` | remove the row / remove and delete its file |

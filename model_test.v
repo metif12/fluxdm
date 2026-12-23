@@ -116,3 +116,41 @@ fn test_mouse_selects_a_row_and_scrolls() {
 	p.process_queue()
 	assert m.selected == 2, '${m.selected}'
 }
+
+fn test_filter_narrows_the_queue_and_actions_target_it() {
+	mut eng := engine.new_engine(engine.Config{
+		dir:             model_test_dir()
+		max_concurrent:  1
+		fetcher_factory: model_factory
+	})
+	eng.add_url('fake://m0.bin')!
+	eng.add_url('fake://m1.bin')!
+	eng.add_url('fake://m2.bin')!
+	mut m := &Model{ engine: eng }
+	mut p := termkit.new_program(m, termkit.ProgramOpts{ without_renderer: true })
+	p.dispatch(m.init())
+	p.process_queue()
+	p.send(termkit.TickMsg{ id: 1 })
+	p.process_queue()
+	assert m.visible_items().len == 3, '${m.visible_items().len}'
+	p.send(termkit.KeyMsg{ key: '/' })
+	p.process_queue()
+	assert m.filtering, 'slash starts filtering'
+	for ch in 'm1'.runes() {
+		p.send(termkit.KeyMsg{ key: ch.str(), utf8: ch.str() })
+	}
+	p.process_queue()
+	assert m.visible_items().len == 1, '${m.visible_items().len}'
+	assert m.visible_items()[0].name == 'm1.bin', m.visible_items()[0].name
+	p.send(termkit.KeyMsg{ key: termkit.key_enter })
+	p.process_queue()
+	assert !m.filtering
+	p.send(termkit.KeyMsg{ key: 'p' })
+	p.process_queue()
+	item := m.selected_item() or { panic('no selection') }
+	assert item.status == .paused, '${item.status}'
+	p.send(termkit.KeyMsg{ key: '/' })
+	p.send(termkit.KeyMsg{ key: termkit.key_esc })
+	p.process_queue()
+	assert m.visible_items().len == 3, '${m.visible_items().len}'
+}

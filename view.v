@@ -93,17 +93,22 @@ fn pad(s string, width int) string {
 // queue_lines renders the scroll window around the selection.
 fn (m &Model) queue_lines(height int) []string {
 	mut out := []string{}
-	if m.snap.items.len == 0 {
-		out << '  no downloads yet - press a to add one'
+	items := m.visible_items()
+	if items.len == 0 {
+		if m.snap.items.len == 0 {
+			out << '  no downloads yet - press a to add one'
+		} else {
+			out << '  no downloads match the filter'
+		}
 		return out
 	}
-	mut start := m.queue_start_index(height)
+	start := m.queue_start_index(height)
 	mut end := start + height
-	if end > m.snap.items.len {
-		end = m.snap.items.len
+	if end > items.len {
+		end = items.len
 	}
 	for i in start .. end {
-		out << m.row_line(m.snap.items[i], i == m.selected)
+		out << m.row_line(items[i], i == m.selected)
 	}
 	return out
 }
@@ -168,9 +173,12 @@ fn (mut m Model) view() string {
 	for _, v in m.speeds {
 		total_speed += v
 	}
-	header := style.Style{ attrs: style.attr_bold }.apply(title) +
+	mut header := style.Style{ attrs: style.attr_bold }.apply(title) +
 		'   active ${m.snap.active} · waiting ${m.snap.queued} · paused ${m.snap.paused}   ↓ ${human(i64(total_speed))}/s'
-	mut lines := [header, '']
+	if m.filter != '' {
+		header += '   filter: ${m.filter}'
+	}
+	mut lines := [fit(header, m.width), '']
 	if m.show_help {
 		lines << m.help_lines(m.height - 3)
 		lines << ''
@@ -183,10 +191,14 @@ fn (mut m Model) view() string {
 	lines << m.detail_lines()
 	input_line := if m.adding {
 		m.input.view()
+	} else if m.filtering {
+		m.filter_input.view()
 	} else if m.status != '' {
 		m.status
+	} else if m.filter != '' {
+		'filter: ${m.filter}  (/ edit)'
 	} else {
-		'j/k move · a add · p pause · x remove · ? help · q quit'
+		'j/k move · a add · / filter · p pause · x remove · ? help · q quit'
 	}
 	lines << fit(input_line, m.width)
 	return lines.join('\n')
