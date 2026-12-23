@@ -100,6 +100,7 @@ row reaches `complete`.
 | `o` / `O` | open the finished file / its folder |
 | `c` | clear Done and Error rows |
 | `s` | cycle sort: added / name / size / speed |
+| `,` | settings (dir, concurrency, connections, split size, speed limit) |
 | `?` | toggle the full key help |
 | `q` | save the queue and quit |
 
