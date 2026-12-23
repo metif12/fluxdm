@@ -1,45 +1,102 @@
 module main
 
+import engine
+import mahdirir.fluxdl.link
 import mahdirir.termkit
 import mahdirir.termkit.widgets
-import mahdirir.fluxdl.link
-import engine
 import os
 import time
 
-// Focus is the pane that owns ordinary keys.
+const app_name = 'fluxdm'
+const app_version = '0.2.0'
+// rail_width is the section sidebar's column count on wide terminals.
+const rail_width = 22
+
+// Focus is the pane that owns navigation keys.
 enum Focus {
-	queue
-	input
+	rail
+	list
 }
 
-// Model is the MVU state. It owns the engine handle and the last snapshot;
-// worker threads never touch it, they only update the engine.
+// Section is the rail category a row belongs to.
+enum Section {
+	active
+	waiting
+	paused
+	done
+	error
+}
+
+// SortMode is cycled with `s`.
+enum SortMode {
+	added
+	name
+	size
+	speed
+}
+
+// PendingRemove is a destructive action waiting for y/d/n.
+struct PendingRemove {
+	id   string
+	name string
+}
+
+// Model is the MVU state. The engine is shared with workers; everything else
+// is owned by the UI thread.
 struct Model {
 mut:
-	engine       &engine.Engine = unsafe { nil }
-	snap         engine.Snapshot
-	input        widgets.TextInput
-	filter_input widgets.TextInput
-	help         widgets.Help
-	selected     int
-	focus        Focus
-	adding       bool
-	filter       string
-	filtering    bool
-	show_help    bool
-	status       string
-	width        int = 80
-	height       int = 24
-	prev_done    map[string]i64
-	speeds       map[string]f64
-	last_tick    i64
-	session      string
+	engine        &engine.Engine = unsafe { nil }
+	snap          engine.Snapshot
+	section       Section = .active
+	focus         Focus   = .rail
+	selected      int
+	sort          SortMode = .added
+	input         widgets.TextInput
+	filter_input  widgets.TextInput
+	adding        bool
+	filtering     bool
+	filter        string
+	show_help     bool
+	status        string
+	width         int = 80
+	height        int = 24
+	prev_done     map[string]i64
+	speeds        map[string]f64
+	speed_history []f64
+	last_tick     i64
+	session       string
+	history       string
+	pending       ?PendingRemove
 }
 
-// tick_msg is the polling tick: the UI reads one engine snapshot per tick.
+// tick_msg is the polling tick: one engine snapshot per tick.
 fn tick_msg(_at i64) termkit.Msg {
 	return termkit.TickMsg{ id: 1, at: 0 }
+}
+
+fn all_sections() []Section {
+	return [.active, .waiting, .paused, .done, .error]
+}
+
+fn section_of(status engine.Status) Section {
+	return match status {
+		.active { .active }
+		.queued { .waiting }
+		.paused { .paused }
+		.complete { .done }
+		.failed { .error }
+		.removed { .done }
+	}
+}
+
+fn (s Section) title() string {
+	return match s {
+		.active { 'Active' }
+		.waiting { 'Waiting' }
+		.paused { 'Paused' }
+		.done { 'Done' }
+		.error { 'Error' }
+	}
 }
 
 fn (mut m Model) init() termkit.Cmd {
@@ -47,33 +104,30 @@ fn (mut m Model) init() termkit.Cmd {
 	m.input.blur()
 	m.filter_input = widgets.TextInput{ prompt: 'filter: ' }
 	m.filter_input.blur()
-	m.help.bindings = [
-		widgets.Binding{ key: 'a', description: 'add URL, torrent or magnet' },
-		widgets.Binding{ key: '/', description: 'filter the queue' },
-		widgets.Binding{ key: 'p', description: 'pause / resume' },
-		widgets.Binding{ key: 'x', description: 'remove row' },
-		widgets.Binding{ key: 'X', description: 'remove row and file' },
-		widgets.Binding{ key: 'r', description: 'retry' },
-		widgets.Binding{ key: 'j/k', description: 'move selection' },
-		widgets.Binding{ key: '?', description: 'toggle help' },
-		widgets.Binding{ key: 'q', description: 'quit' },
-	]
 	m.prev_done = map[string]i64{}
 	m.speeds = map[string]f64{}
 	m.last_tick = time.now().unix_milli()
-	if m.engine != unsafe { nil } && m.session != '' {
+	if m.engine != unsafe { nil } {
 		mut eng := m.engine
-		restored := eng.load_session(m.session)
-		if restored > 0 {
-			m.status = 'restored ${restored} download(s)'
+		if m.session != '' {
+			restored := eng.load_session(m.session)
+			if restored > 0 {
+				m.status = 'restored ${restored} download(s)'
+			}
+		}
+		if m.history != '' {
+			historical := eng.load_history(m.history)
+			if historical > 0 {
+				m.status = 'restored ${historical} history row(s)'
+			}
 		}
 	}
 	m.refresh()
 	return termkit.every(1, 200 * time.millisecond, tick_msg)
 }
 
-// refresh copies one engine snapshot and derives per-row speed from the
-// difference to the previous tick. Only the UI thread runs this.
+// refresh copies one engine snapshot, derives speed per row and keeps a short
+// global speed history for the sparkline.
 fn (mut m Model) refresh() {
 	if m.engine == unsafe { nil } {
 		return
@@ -83,6 +137,7 @@ fn (mut m Model) refresh() {
 	m.clamp_selection()
 	now := time.now().unix_milli()
 	elapsed := f64(now - m.last_tick) / 1000.0
+	mut total := f64(0)
 	if elapsed > 0 {
 		for item in m.snap.items {
 			previous := m.prev_done[item.id] or { item.done }
@@ -96,38 +151,94 @@ fn (mut m Model) refresh() {
 			}
 			m.speeds[item.id] = speed
 			m.prev_done[item.id] = item.done
+			total += speed
 		}
+	}
+	m.speed_history << total
+	if m.speed_history.len > 30 {
+		m.speed_history.delete(0)
 	}
 	m.last_tick = now
+	eng.flush_history() or { m.status = 'history: ${err.msg()}' }
 }
 
-// visible_items applies the current filter to the queue snapshot.
+// total_speed is the sum of the smoothed per-row speeds.
+fn (m &Model) total_speed() f64 {
+	mut total := f64(0)
+	for _, speed in m.speeds {
+		total += speed
+	}
+	return total
+}
+
+fn (m &Model) section_count(s Section) int {
+	mut n := 0
+	for item in m.snap.items {
+		if section_of(item.status) == s {
+			n++
+		}
+	}
+	return n
+}
+
+// visible_items applies the section, the filter and the sort.
 fn (m &Model) visible_items() []engine.ItemSnapshot {
 	needle := m.filter.to_lower()
-	if needle == '' {
-		return m.snap.items
-	}
 	mut out := []engine.ItemSnapshot{}
 	for item in m.snap.items {
-		if item.name.to_lower().contains(needle) || item.uri.to_lower().contains(needle)
-			|| item.status.label().contains(needle) {
-			out << item
+		if section_of(item.status) != m.section {
+			continue
 		}
+		if needle != '' && !item.name.to_lower().contains(needle)
+			&& !item.uri.to_lower().contains(needle) && !item.status.label().contains(needle) {
+			continue
+		}
+		out << item
+	}
+	match m.sort {
+		.added {}
+		.name {
+			out.sort(a.name.to_lower() < b.name.to_lower())
+		}
+		.size {
+			out.sort(a.total > b.total)
+		}
+		.speed {
+			mut sorted := []engine.ItemSnapshot{}
+			for item in out {
+				s := m.speeds[item.id] or { f64(0) }
+				mut at := sorted.len
+				for i, cur in sorted {
+					if s > (m.speeds[cur.id] or { f64(0) }) {
+						at = i
+						break
+					}
+				}
+				sorted.insert(at, item)
+			}
+			out = sorted.clone()
+		}
+	}
+	if m.sort == .added && (m.section == .done || m.section == .error) {
+		out.reverse()
 	}
 	return out
 }
 
-// clamp_selection keeps the cursor inside the filtered list.
 fn (mut m Model) clamp_selection() {
 	n := m.visible_items().len
 	if n == 0 {
 		m.selected = 0
-	} else if m.selected >= n {
+		return
+	}
+	if m.selected >= n {
 		m.selected = n - 1
+	}
+	if m.selected < 0 {
+		m.selected = 0
 	}
 }
 
-// selected_item returns the row under the cursor.
 fn (m &Model) selected_item() ?engine.ItemSnapshot {
 	items := m.visible_items()
 	if m.selected < 0 || m.selected >= items.len {
@@ -136,19 +247,22 @@ fn (m &Model) selected_item() ?engine.ItemSnapshot {
 	return items[m.selected]
 }
 
-// queue_start is the screen line of the first queue row: one header line and
-// one blank line above it. Mouse hit-testing and rendering share it.
-const queue_start = 2
-
-// queue_height is how many rows fit between the header and the details.
-fn (m &Model) queue_height() int {
-	h := m.height - 7
-	return if h > 3 { h } else { 3 }
+fn (m &Model) item_by_id(id string) ?engine.ItemSnapshot {
+	for item in m.snap.items {
+		if item.id == id {
+			return item
+		}
+	}
+	return none
 }
 
-// queue_start_index is the first item drawn when the selection is scrolled.
-fn (m &Model) queue_start_index(height int) int {
-	return if m.selected >= height { m.selected - height + 1 } else { 0 }
+fn (mut m Model) select_id(id string) {
+	for i, item in m.visible_items() {
+		if item.id == id {
+			m.selected = i
+			return
+		}
+	}
 }
 
 fn (mut m Model) move(delta int) {
@@ -166,13 +280,33 @@ fn (mut m Model) move(delta int) {
 	}
 }
 
+fn (mut m Model) switch_section(s Section) {
+	if m.section == s {
+		return
+	}
+	m.section = s
+	m.selected = 0
+}
+
+fn (mut m Model) cycle_section(delta int) {
+	sections := all_sections()
+	mut at := 0
+	for i, s in sections {
+		if s == m.section {
+			at = i
+		}
+	}
+	at = (at + delta + sections.len) % sections.len
+	m.switch_section(sections[at])
+}
+
 fn (mut m Model) submit_input() {
 	raw := m.input.value.trim_space()
 	if raw == '' {
 		return
 	}
 	mut eng := m.engine
-	eng.add(raw) or {
+	gid := eng.add(raw) or {
 		m.status = err.msg()
 		return
 	}
@@ -181,8 +315,12 @@ fn (mut m Model) submit_input() {
 	m.input.position = 0
 	m.adding = false
 	m.input.blur()
-	m.focus = .queue
+	m.focus = .list
 	m.refresh()
+	if item := m.item_by_id(gid) {
+		m.section = section_of(item.status)
+	}
+	m.select_id(gid)
 }
 
 fn (mut m Model) toggle_selected() {
@@ -203,23 +341,56 @@ fn (mut m Model) toggle_selected() {
 	m.refresh()
 }
 
-fn (mut m Model) remove_selected(delete_file bool) {
-	item := m.selected_item() or { return }
-	mut eng := m.engine
-	eng.remove(item.id, delete_file)
-	m.status = if delete_file { 'removed and deleted ${item.name}' } else { 'removed ${item.name}' }
-	m.refresh()
-}
-
 fn (mut m Model) retry_selected() {
 	item := m.selected_item() or { return }
+	if item.status != .failed && item.status != .paused {
+		m.status = '${item.name} is not retryable'
+		return
+	}
 	mut eng := m.engine
 	eng.retry(item.id)
+	m.status = 'retrying ${item.name}'
 	m.refresh()
 }
 
-// save_and_stop stops the workers first, then persists the queue: an active
-// row's resume offset is only final after its worker has recorded it.
+fn (mut m Model) request_remove(delete_file bool) {
+	item := m.selected_item() or { return }
+	if item.status == .active || item.status == .queued {
+		m.pending = PendingRemove{
+			id:   item.id
+			name: item.name
+		}
+		return
+	}
+	m.do_remove(item.id, item.name, delete_file)
+}
+
+fn (mut m Model) do_remove(id string, name string, delete_file bool) {
+	mut eng := m.engine
+	eng.remove(id, delete_file)
+	m.status = if delete_file { 'removed and deleted ${name}' } else { 'removed ${name}' }
+	m.pending = none
+	m.refresh()
+}
+
+// body_height is the number of list rows between the header and the details.
+fn (m &Model) body_height() int {
+	fixed := if m.width < 80 { 8 } else { 9 }
+	h := m.height - fixed
+	return if h > 3 { h } else { 3 }
+}
+
+// body_top is the screen line of the first body row.
+fn (m &Model) body_top() int {
+	return if m.width < 80 { 3 } else { 2 }
+}
+
+fn (m &Model) list_start() int {
+	h := m.body_height()
+	return if m.selected >= h { m.selected - h + 1 } else { 0 }
+}
+
+// save_and_stop stops the workers, then persists both the queue and history.
 fn (mut m Model) save_and_stop() {
 	if m.engine == unsafe { nil } {
 		return
@@ -229,6 +400,20 @@ fn (mut m Model) save_and_stop() {
 	if m.session != '' {
 		eng.save_session(m.session) or { m.status = 'session: ${err.msg()}' }
 	}
+	if m.history != '' {
+		eng.save_history(m.history) or { m.status = 'history: ${err.msg()}' }
+	}
+}
+
+fn (mut m Model) handle_confirm_key(msg termkit.KeyMsg) (termkit.Model, termkit.Cmd) {
+	pending := m.pending or { return m, termkit.no_cmd }
+	match msg.key {
+		'y' { m.do_remove(pending.id, pending.name, false) }
+		'd' { m.do_remove(pending.id, pending.name, true) }
+		'n', termkit.key_esc { m.pending = none }
+		else {}
+	}
+	return m, termkit.no_cmd
 }
 
 fn (mut m Model) handle_input_key(msg termkit.KeyMsg) (termkit.Model, termkit.Cmd) {
@@ -240,7 +425,6 @@ fn (mut m Model) handle_input_key(msg termkit.KeyMsg) (termkit.Model, termkit.Cm
 		termkit.key_esc {
 			m.adding = false
 			m.input.blur()
-			m.focus = .queue
 			return m, termkit.no_cmd
 		}
 		else {}
@@ -254,7 +438,6 @@ fn (mut m Model) handle_filter_key(msg termkit.KeyMsg) (termkit.Model, termkit.C
 		termkit.key_enter {
 			m.filtering = false
 			m.filter_input.blur()
-			m.focus = .queue
 			return m, termkit.no_cmd
 		}
 		termkit.key_esc {
@@ -263,7 +446,6 @@ fn (mut m Model) handle_filter_key(msg termkit.KeyMsg) (termkit.Model, termkit.C
 			m.filter_input.value = ''
 			m.filter_input.position = 0
 			m.filter_input.blur()
-			m.focus = .queue
 			m.clamp_selection()
 			return m, termkit.no_cmd
 		}
@@ -275,7 +457,7 @@ fn (mut m Model) handle_filter_key(msg termkit.KeyMsg) (termkit.Model, termkit.C
 	return m, termkit.no_cmd
 }
 
-fn (mut m Model) handle_queue_key(msg termkit.KeyMsg) (termkit.Model, termkit.Cmd) {
+fn (mut m Model) handle_key(msg termkit.KeyMsg) (termkit.Model, termkit.Cmd) {
 	match msg.key {
 		'q' {
 			m.save_and_stop()
@@ -283,43 +465,87 @@ fn (mut m Model) handle_queue_key(msg termkit.KeyMsg) (termkit.Model, termkit.Cm
 		}
 		'a' {
 			m.adding = true
-			m.focus = .input
 			m.input.focus()
+			return m, termkit.no_cmd
 		}
 		'/' {
 			m.filtering = true
-			m.focus = .input
 			m.filter_input.focus()
+			return m, termkit.no_cmd
+		}
+		'?' {
+			m.show_help = true
+			return m, termkit.no_cmd
+		}
+		's' {
+			m.sort = match m.sort {
+				.added { .name }
+				.name { .size }
+				.size { .speed }
+				.speed { .added }
+			}
+			m.clamp_selection()
+			return m, termkit.no_cmd
+		}
+		'p' { m.toggle_selected() }
+		'x' { m.request_remove(false) }
+		'X' { m.request_remove(true) }
+		'r' { m.retry_selected() }
+		'1', '2', '3', '4', '5' {
+			sections := all_sections()
+			idx := msg.key.int() - 1
+			if idx >= 0 && idx < sections.len {
+				m.switch_section(sections[idx])
+			}
+		}
+		termkit.key_tab {
+			m.focus = if m.focus == .rail { .list } else { .rail }
+		}
+		'h', termkit.key_left {
+			m.focus = .rail
+		}
+		'l', termkit.key_right {
+			m.focus = .list
 		}
 		'j', termkit.key_down {
-			m.move(1)
+			if m.focus == .rail {
+				m.cycle_section(1)
+			} else {
+				m.move(1)
+			}
 		}
 		'k', termkit.key_up {
-			m.move(-1)
+			if m.focus == .rail {
+				m.cycle_section(-1)
+			} else {
+				m.move(-1)
+			}
 		}
 		termkit.key_home {
-			m.selected = 0
+			if m.focus == .list {
+				m.selected = 0
+			}
 		}
 		termkit.key_end {
 			n := m.visible_items().len
-			if n > 0 {
+			if m.focus == .list && n > 0 {
 				m.selected = n - 1
 			}
 		}
-		'p' {
-			m.toggle_selected()
+		termkit.key_page_up {
+			if m.focus == .list {
+				m.move(-10)
+			}
 		}
-		'x' {
-			m.remove_selected(false)
+		termkit.key_page_down {
+			if m.focus == .list {
+				m.move(10)
+			}
 		}
-		'X' {
-			m.remove_selected(true)
-		}
-		'r' {
-			m.retry_selected()
-		}
-		'?' {
-			m.show_help = !m.show_help
+		termkit.key_enter {
+			if m.focus == .rail {
+				m.focus = .list
+			}
 		}
 		else {}
 	}
@@ -327,6 +553,8 @@ fn (mut m Model) handle_queue_key(msg termkit.KeyMsg) (termkit.Model, termkit.Cm
 }
 
 fn (mut m Model) handle_mouse(msg termkit.MouseMsg) {
+	top := m.body_top()
+	body := m.body_height()
 	match msg.action {
 		.scroll {
 			if msg.scroll == .up {
@@ -339,13 +567,22 @@ fn (mut m Model) handle_mouse(msg termkit.MouseMsg) {
 			if msg.button != .left {
 				return
 			}
-			row := msg.y - queue_start
-			if row < 0 || row >= m.queue_height() {
+			row := msg.y - top
+			if row < 0 || row >= body {
 				return
 			}
-			index := m.queue_start_index(m.queue_height()) + row
+			if m.width >= 80 && msg.x < rail_width {
+				sections := all_sections()
+				if row < sections.len {
+					m.switch_section(sections[row])
+					m.focus = .rail
+				}
+				return
+			}
+			index := m.list_start() + row
 			if index >= 0 && index < m.visible_items().len {
 				m.selected = index
+				m.focus = .list
 			}
 		}
 		else {}
@@ -358,13 +595,20 @@ fn (mut m Model) update(msg termkit.Msg) (termkit.Model, termkit.Cmd) {
 			if msg.kind != .press {
 				return m, termkit.no_cmd
 			}
+			if m.pending != none {
+				return m.handle_confirm_key(msg)
+			}
 			if m.adding {
 				return m.handle_input_key(msg)
 			}
 			if m.filtering {
 				return m.handle_filter_key(msg)
 			}
-			return m.handle_queue_key(msg)
+			if m.show_help {
+				m.show_help = false
+				return m, termkit.no_cmd
+			}
+			return m.handle_key(msg)
 		}
 		termkit.TickMsg {
 			m.refresh()
@@ -391,8 +635,7 @@ fn check() ! {
 	println('fluxdm check: ${link.safe_name(l.name)}')
 }
 
-// smoke downloads one URL with the real engine and reports the row. It exists
-// so the HTTP path can be exercised without a terminal (CI, a local fixture).
+// smoke downloads one URL with the real engine and reports the row.
 fn smoke(url string) ! {
 	dir := os.join_path(os.temp_dir(), 'fluxdm-smoke')
 	os.mkdir_all(dir)!
@@ -421,7 +664,7 @@ fn smoke(url string) ! {
 
 fn main() {
 	if os.args.contains('--version') {
-		println('fluxdm 0.1.0')
+		println('${app_name} ${app_version}')
 		return
 	}
 	if os.args.contains('--check') {
@@ -451,17 +694,19 @@ fn main() {
 	}
 	settings := load_settings()
 	env_dir := os.getenv('FLUXDM_DIR')
+	history_path := os.join_path(os.home_dir(), '.fluxdm', 'history.txt')
 	mut eng := engine.new_engine(engine.Config{
 		dir:            if env_dir != '' { env_dir } else { settings.dir }
 		max_concurrent: settings.max_concurrent
 		connections:    settings.connections
 		min_split:      settings.min_split
 		speed_limit:    settings.speed_limit
+		history_path:   history_path
 	})
-	session_path := engine.default_session_path()
 	mut model := &Model{
 		engine:  eng
-		session: session_path
+		session: engine.default_session_path()
+		history: history_path
 	}
 	mut program := termkit.new_program(model, termkit.ProgramOpts{
 		window_title: 'fluxdm'

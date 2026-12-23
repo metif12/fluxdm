@@ -4,16 +4,24 @@ A terminal download manager built on [fluxdl](https://github.com/mahdirir/fluxdl
 and [termkit](https://github.com/mahdirir/termkit).
 
 ```
- fluxdm 0.1.0   active 1 · waiting 2 · paused 0   ↓ 4.2 MiB/s
- > active  ubuntu.iso              [██████░░] 68%   684 MiB/1000 MiB   4.2 MiB/s
-   waiting debian.iso              [░░░░░░░░]  0%
-   paused  archive.zip             [████░░░░] 42%
- Details
-   https://example.com/ubuntu.iso
-   C:\Users\MR\Downloads\ubuntu.iso
-   active · 684.0 MiB of 1000.0 MiB
- j/k move · a add · p pause · x remove · ? help · q quit
+ fluxdm v0.2.0                                        ↓ 8.4 MiB/s  ▁▂▄▆█   3 waiting
+──────────────────────────────────────────────────────────────────────────────────────────
+ ▸ Active       2     > ubuntu-24.04.iso    ███████████░░░  68%   684MiB/1.0GiB  4.2MiB/s
+   Waiting      3       debian-12.iso       ████░░░░░░░░░░  23%   120MiB/520MiB  2.1MiB/s
+   Paused       1
+   Done         4
+   Error        0
+──────────────────────────────────────────────────────────────────────────────────────────
+ ubuntu-24.04.iso
+ https://releases.ubuntu.com/24.04/ubuntu-24.04-desktop-amd64.iso
+ C:\Users\MR\Downloads\ubuntu-24.04.iso
+ active · 684MiB of 1.0GiB · 4.2MiB/s · ETA 01:14
+──────────────────────────────────────────────────────────────────────────────────────────
+ a add · p pause/resume · x remove · X delete · r retry · s sort · / filter · ? help · q quit
 ```
+
+Below 80 columns the section rail becomes a tab strip and the details pane
+shrinks to two lines.
 
 ## Build
 
@@ -49,15 +57,22 @@ row reaches `complete`.
 
 | Key | Action |
 |---|---|
-| `j` / `k`, arrows | move the selection |
+| `1`–`5` | jump to a section (Active, Waiting, Paused, Done, Error) |
+| `tab`, `h` / `l` | switch between the section rail and the list |
+| `j` / `k`, arrows | move in the focused pane |
 | `a` | add a URL, magnet, `.torrent` or Metalink path |
-| `/` | filter the queue (`esc` clears while editing) |
+| `/` | filter the current section (`esc` clears while editing) |
 | `enter` | queue what was typed (`esc` cancels) |
 | `p` | pause / resume the selected row |
 | `x` / `X` | remove the row / remove and delete its file |
+| `y` / `d` / `n` | in the remove prompt: keep file / delete file / cancel |
 | `r` | retry a failed row |
+| `s` | cycle sort: added / name / size / speed |
 | `?` | toggle the full key help |
 | `q` | save the queue and quit |
+
+Done and Error rows persist across restarts (`~/.fluxdm/history.txt`); the
+unfinished queue is saved to `~/.fluxdm/session.txt`.
 
 ## What it downloads
 

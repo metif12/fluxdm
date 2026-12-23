@@ -1,13 +1,12 @@
 module main
 
+import engine
 import mahdirir.termkit.style
 import mahdirir.termkit.widgets
-import engine
 import term
 
-const title = 'fluxdm 0.1.0'
+const spark_chars = '▁▂▃▄▅▆▇█'
 
-// status_style colors the one-word status column.
 fn status_style(s engine.Status) style.Style {
 	return match s {
 		.active { style.Style{ fg: '32' } }
@@ -22,7 +21,7 @@ fn status_style(s engine.Status) style.Style {
 // human renders a byte count with one decimal in the unit that fits.
 fn human(n i64) string {
 	if n < 1024 {
-		return '${n} B'
+		return '${n}B'
 	}
 	units := ['KiB', 'MiB', 'GiB', 'TiB']
 	mut v := f64(n) / 1024.0
@@ -32,7 +31,7 @@ fn human(n i64) string {
 		i++
 	}
 	scaled := i64(v * 10)
-	return '${scaled / 10}.${scaled % 10} ${units[i]}'
+	return '${scaled / 10}.${scaled % 10}${units[i]}'
 }
 
 // fit truncates to a terminal width on rune boundaries, adding an ellipsis.
@@ -56,32 +55,6 @@ fn fit(s string, width int) string {
 	return out + '…'
 }
 
-// row_line renders one queue row. Fields drop out as the terminal narrows so
-// the name always keeps a usable minimum.
-fn (m &Model) row_line(item engine.ItemSnapshot, selected bool) string {
-	marker := if selected { '> ' } else { '  ' }
-	status := status_style(item.status).apply(pad(item.status.label(), 7))
-	pct := if item.total > 0 { int(item.done * 100 / item.total) } else { 0 }
-	mut bar := widgets.Progress{ width: 16, percent: pct }
-	mut tail := ''
-	if m.width >= 80 {
-		size := if item.total > 0 {
-			'${human(item.done)}/${human(item.total)}'
-		} else {
-			human(item.done)
-		}
-		tail += ' ' + pad(size, 18)
-	}
-	if m.width >= 100 {
-		speed := m.speeds[item.id] or { f64(0) }
-		tail += ' ' + pad(if speed > 0 { '${human(i64(speed))}/s' } else { '' }, 10)
-	}
-	fixed := 2 + 8 + 1 + 22 + tail.len
-	name_width := if m.width - fixed > 10 { m.width - fixed } else { 10 }
-	return marker + status + ' ' + pad(fit(item.name, name_width), name_width) + ' ' +
-		bar.view() + tail
-}
-
 fn pad(s string, width int) string {
 	w := term.printable_len(s)
 	if w >= width {
@@ -90,25 +63,30 @@ fn pad(s string, width int) string {
 	return s + ' '.repeat(width - w)
 }
 
-// queue_lines renders the scroll window around the selection.
-fn (m &Model) queue_lines(height int) []string {
-	mut out := []string{}
-	items := m.visible_items()
-	if items.len == 0 {
-		if m.snap.items.len == 0 {
-			out << '  no downloads yet - press a to add one'
-		} else {
-			out << '  no downloads match the filter'
+fn rule(width int) string {
+	if width <= 0 {
+		return ''
+	}
+	return '─'.repeat(width)
+}
+
+// sparkline draws the last `width` speed samples scaled to their own maximum.
+fn sparkline(values []f64, width int) string {
+	if values.len == 0 || width <= 0 {
+		return ''
+	}
+	mut max := f64(0)
+	for v in values {
+		if v > max {
+			max = v
 		}
-		return out
 	}
-	start := m.queue_start_index(height)
-	mut end := start + height
-	if end > items.len {
-		end = items.len
-	}
-	for i in start .. end {
-		out << m.row_line(items[i], i == m.selected)
+	from := if values.len > width { values.len - width } else { 0 }
+	spark := spark_chars.runes()
+	mut out := ''
+	for v in values[from..] {
+		idx := if max <= 0 { 0 } else { int(v / max * 7) }
+		out += spark[idx].str()
 	}
 	return out
 }
@@ -117,10 +95,9 @@ fn two(n i64) string {
 	return if n < 10 { '0' + n.str() } else { n.str() }
 }
 
-// format_eta turns seconds into a short human estimate.
 fn format_eta(seconds i64) string {
 	if seconds < 0 {
-		return ''
+		return '?'
 	}
 	if seconds < 60 {
 		return '${seconds}s'
@@ -131,75 +108,242 @@ fn format_eta(seconds i64) string {
 	return '${seconds / 3600}h${two((seconds % 3600) / 60)}m'
 }
 
-fn (m &Model) detail_lines() []string {
-	item := m.selected_item() or { return ['  select a download to see its details'] }
-	mut out := ['  ' + item.uri, '  ' + item.path]
-	if item.error != '' {
-		out << '  ' + style.Style{ fg: '31' }.apply(item.error)
+fn (m &Model) header_line() string {
+	raw_left := '${app_name} v${app_version}'
+	spark := sparkline(m.speed_history, 16)
+	mut raw_right := '↓ ${human(i64(m.total_speed()))}/s'
+	if spark != '' {
+		raw_right = spark + '  ' + raw_right
+	}
+	raw_right += '   ${m.section_count(.waiting)} waiting'
+	mut gap := m.width - term.printable_len(raw_left) - term.printable_len(raw_right)
+	if gap < 1 {
+		gap = 1
+	}
+	return style.Style{ attrs: style.attr_bold }.apply(raw_left) + ' '.repeat(gap) + raw_right
+}
+
+fn (m &Model) tabs_line() string {
+	mut parts := []string{}
+	for s in all_sections() {
+		label := '${s.title()} ${m.section_count(s)}'
+		parts << if s == m.section { '[' + label + ']' } else { ' ' + label + ' ' }
+	}
+	return fit(parts.join(' '), m.width)
+}
+
+// rail_lines renders the section sidebar, one section per row.
+fn (m &Model) rail_lines(height int) []string {
+	mut out := []string{}
+	for i, s in all_sections() {
+		if i >= height {
+			break
+		}
+		marker := if s == m.section { '▸ ' } else { '  ' }
+		plain := marker + pad(s.title(), 14) + ' ${m.section_count(s)}'
+		line := fit(plain, rail_width)
+		if s == m.section {
+			out << style.Style{ fg: '36', attrs: style.attr_bold }.apply(line)
+		} else {
+			out << line
+		}
+	}
+	for out.len < height {
+		out << ''
+	}
+	return out
+}
+
+fn (m &Model) list_width() int {
+	if m.width < 80 {
+		return m.width
+	}
+	return m.width - rail_width - 1
+}
+
+fn (m &Model) row_line(item engine.ItemSnapshot, selected bool) string {
+	marker := if selected { '> ' } else { '  ' }
+	status := status_style(item.status).apply(pad(item.status.label(), 7))
+	pct := if item.total > 0 { int(item.done * 100 / item.total) } else { 0 }
+	lw := m.list_width()
+	bar_width := if lw >= 60 {
+		14
+	} else if lw >= 45 {
+		10
 	} else {
-		mut line := '  ${item.status.label()} · ${human(item.done)} of ${if item.total > 0 {
+		6
+	}
+	bar := widgets.Progress{ width: bar_width, percent: pct }
+	mut tail := ''
+	if lw >= 45 {
+		size := if item.total > 0 {
+			'${human(item.done)}/${human(item.total)}'
+		} else {
+			human(item.done)
+		}
+		tail += ' ' + pad(size, 18)
+	}
+	if lw >= 60 {
+		speed := m.speeds[item.id] or { f64(0) }
+		tail += ' ' + pad(if speed > 0 { '${human(i64(speed))}/s' } else { '' }, 10)
+	}
+	fixed := 2 + 8 + 1 + bar_width + 4 + tail.len
+	name_width := if lw - fixed > 8 { lw - fixed } else { 8 }
+	return marker + status + ' ' + pad(fit(item.name, name_width), name_width) + ' ' +
+		bar.view() + tail
+}
+
+fn (m &Model) list_lines(height int) []string {
+	mut out := []string{}
+	items := m.visible_items()
+	if items.len == 0 {
+		out << style.Style{ attrs: style.attr_faint }.apply('  nothing here')
+		return out
+	}
+	first := m.list_start()
+	mut end := first + height
+	if end > items.len {
+		end = items.len
+	}
+	for i in first .. end {
+		out << m.row_line(items[i], i == m.selected)
+	}
+	return out
+}
+
+fn (m &Model) detail_lines() []string {
+	item := m.selected_item() or { return [' select a download to see its details'] }
+	mut out := []string{}
+	out << ' ' + style.Style{ attrs: style.attr_bold }.apply(item.name)
+	out << ' ' + fit(item.uri, m.width - 1)
+	out << ' ' + fit(item.path, m.width - 1)
+	if item.error != '' {
+		out << ' ' + style.Style{ fg: '31' }.apply(fit(item.error, m.width - 1))
+	} else {
+		speed := m.speeds[item.id] or { f64(0) }
+		mut line := ' ${item.status.label()} · ${human(item.done)} of ${if item.total > 0 {
 			human(item.total)
 		} else {
 			'?'
 		}}'
-		speed := m.speeds[item.id] or { f64(0) }
 		if speed > 0 {
 			line += ' · ${human(i64(speed))}/s'
 			if item.total > item.done {
-				line += ' · eta ${format_eta((item.total - item.done) / i64(speed))}'
+				line += ' · ETA ${format_eta((item.total - item.done) / i64(speed))}'
 			}
 		}
-		out << line
+		out << fit(line, m.width)
 	}
 	return out
 }
 
-fn (m &Model) help_lines(max int) []string {
-	mut help := m.help
-	help.full = true
-	help.width = m.width
-	mut out := []string{}
-	for line in help.view().split_into_lines() {
-		if out.len >= max {
-			break
-		}
-		out << line
+fn (m &Model) footer_line() string {
+	if m.pending != none {
+		return 'y remove · d remove + delete file · n cancel'
 	}
+	if m.adding {
+		return 'enter queue · esc cancel'
+	}
+	if m.filtering {
+		return 'enter keep filter · esc clear'
+	}
+	if m.status != '' {
+		return m.status
+	}
+	return 'a add · p pause/resume · x remove · X delete · r retry · s sort · / filter · ? help · q quit'
+}
+
+// box draws a bordered panel of the given width.
+fn box(title string, body []string, width int) []string {
+	w := if width < 30 { 30 } else { width }
+	head := '┌ ' + title + ' '
+	fill := w - term.printable_len(head) - 1
+	mut out := [head + '─'.repeat(if fill > 0 { fill } else { 0 }) + '┐']
+	for line in body {
+		out << '│ ' + pad(fit(line, w - 4), w - 4) + ' │'
+	}
+	out << '└' + '─'.repeat(w - 2) + '┘'
 	return out
+}
+
+// modal_lines returns the panel that replaces the body, if any.
+fn (m &Model) modal_lines() ?[]string {
+	if m.adding {
+		body := [
+			'URL, magnet, or a .torrent / .metalink path',
+			'',
+			'${m.input.prompt}${m.input.value}█',
+			'',
+			'dir: ${m.engine.config.dir}',
+			'',
+			'enter queue · esc cancel',
+		]
+		return box('Add download', body, m.width - 4)
+	}
+	if pending := m.pending {
+		body := [
+			'It is still downloading.',
+			'',
+			'y  remove (keep the partial file)',
+			'd  remove and delete the file',
+			'n  cancel',
+		]
+		return box('Remove ${pending.name}?', body, m.width - 4)
+	}
+	if m.show_help {
+		body := [
+			'1-5        jump to a section',
+			'tab / h / l  switch between the rail and the list',
+			'j / k      move',
+			'a          add a download',
+			'p          pause or resume',
+			'x / X      remove / remove and delete',
+			'r          retry',
+			's          cycle sort order',
+			'/          filter',
+			'?          close this help',
+			'q          save and quit',
+		]
+		return box('Keys', body, m.width - 4)
+	}
+	return none
 }
 
 fn (mut m Model) view() string {
-	mut total_speed := f64(0)
-	for _, v in m.speeds {
-		total_speed += v
+	mut lines := []string{}
+	lines << m.header_line()
+	if m.width < 80 {
+		lines << m.tabs_line()
 	}
-	mut header := style.Style{ attrs: style.attr_bold }.apply(title) +
-		'   active ${m.snap.active} · waiting ${m.snap.queued} · paused ${m.snap.paused}   ↓ ${human(i64(total_speed))}/s'
-	if m.filter != '' {
-		header += '   filter: ${m.filter}'
-	}
-	mut lines := [fit(header, m.width), '']
-	if m.show_help {
-		lines << m.help_lines(m.height - 3)
-		lines << ''
-		lines << '? close help · q quit'
-		return lines.join('\n')
-	}
-	queue_height := m.queue_height()
-	lines << m.queue_lines(queue_height)
-	lines << ''
-	lines << m.detail_lines()
-	input_line := if m.adding {
-		m.input.view()
-	} else if m.filtering {
-		m.filter_input.view()
-	} else if m.status != '' {
-		m.status
-	} else if m.filter != '' {
-		'filter: ${m.filter}  (/ edit)'
+	lines << rule(m.width)
+	body := m.body_height()
+	if modal := m.modal_lines() {
+		mut shown := modal.clone()
+		for shown.len < body {
+			shown << ''
+		}
+		if shown.len > body {
+			shown = shown[..body].clone()
+		}
+		lines << shown
+	} else if m.width < 80 {
+		lines << m.list_lines(body)
 	} else {
-		'j/k move · a add · / filter · p pause · x remove · ? help · q quit'
+		rail := m.rail_lines(body)
+		list := m.list_lines(body)
+		for i in 0 .. body {
+			r := if i < rail.len { rail[i] } else { '' }
+			l := if i < list.len { list[i] } else { '' }
+			lines << pad(r, rail_width) + ' ' + l
+		}
 	}
-	lines << fit(input_line, m.width)
+	lines << rule(m.width)
+	details := m.detail_lines()
+	keep := if m.width < 80 { 2 } else { 4 }
+	for i in 0 .. keep {
+		lines << if i < details.len { fit(details[i], m.width) } else { '' }
+	}
+	lines << rule(m.width)
+	lines << fit(m.footer_line(), m.width)
 	return lines.join('\n')
 }
