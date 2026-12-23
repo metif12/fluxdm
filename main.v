@@ -45,28 +45,30 @@ struct PendingRemove {
 // is owned by the UI thread.
 struct Model {
 mut:
-	engine        &engine.Engine = unsafe { nil }
-	snap          engine.Snapshot
-	section       Section = .active
-	focus         Focus   = .rail
-	selected      int
-	sort          SortMode = .added
-	input         widgets.TextInput
-	filter_input  widgets.TextInput
-	adding        bool
-	filtering     bool
-	filter        string
-	show_help     bool
-	status        string
-	width         int = 80
-	height        int = 24
-	prev_done     map[string]i64
-	speeds        map[string]f64
-	speed_history []f64
-	last_tick     i64
-	session       string
-	history       string
-	pending       ?PendingRemove
+	engine         &engine.Engine = unsafe { nil }
+	snap           engine.Snapshot
+	section        Section = .active
+	focus          Focus   = .rail
+	selected       int
+	sort           SortMode = .added
+	input          widgets.TextInput
+	filter_input   widgets.TextInput
+	adding         bool
+	filtering      bool
+	filter         string
+	show_help      bool
+	status         string
+	width          int = 80
+	height         int = 24
+	prev_done      map[string]i64
+	speeds         map[string]f64
+	speed_history  []f64
+	last_tick      i64
+	session        string
+	history        string
+	settings       Settings
+	settings_panel SettingsPanel
+	pending        ?PendingRemove
 }
 
 // tick_msg is the polling tick: one engine snapshot per tick.
@@ -418,6 +420,23 @@ fn (mut m Model) open_selected(folder bool) {
 	m.status = 'opened ${target}'
 }
 
+// apply_settings persists the panel's result and updates the running engine's
+// limits. The directory applies to downloads added from now on.
+fn (mut m Model) apply_settings(s Settings) {
+	m.settings = s
+	save_settings(s) or {
+		m.status = 'settings: ${err.msg()}'
+		return
+	}
+	mut eng := m.engine
+	eng.config.dir = s.dir
+	eng.config.max_concurrent = s.max_concurrent
+	eng.config.connections = s.connections
+	eng.config.min_split = s.min_split
+	eng.config.speed_limit = s.speed_limit
+	m.status = 'settings saved'
+}
+
 fn (mut m Model) request_remove(delete_file bool) {
 	item := m.selected_item() or { return }
 	if item.status == .active || item.status == .queued {
@@ -536,6 +555,11 @@ fn (mut m Model) handle_key(msg termkit.KeyMsg) (termkit.Model, termkit.Cmd) {
 		'/' {
 			m.filtering = true
 			m.filter_input.focus()
+			return m, termkit.no_cmd
+		}
+		',' {
+			m.settings_panel = new_settings_panel(m.settings)
+			m.settings_panel.open = true
 			return m, termkit.no_cmd
 		}
 		'?' {
@@ -665,6 +689,13 @@ fn (mut m Model) update(msg termkit.Msg) (termkit.Model, termkit.Cmd) {
 			if msg.kind != .press {
 				return m, termkit.no_cmd
 			}
+			if m.settings_panel.open {
+				m.settings_panel.update(msg)
+				if saved := m.settings_panel.take_saved() {
+					m.apply_settings(saved)
+				}
+				return m, termkit.no_cmd
+			}
 			if m.pending != none {
 				return m.handle_confirm_key(msg)
 			}
@@ -774,9 +805,10 @@ fn main() {
 		history_path:   history_path
 	})
 	mut model := &Model{
-		engine:  eng
-		session: engine.default_session_path()
-		history: history_path
+		engine:   eng
+		session:  engine.default_session_path()
+		history:  history_path
+		settings: settings
 	}
 	mut program := termkit.new_program(model, termkit.ProgramOpts{
 		window_title: 'fluxdm'

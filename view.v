@@ -238,6 +238,9 @@ fn (m &Model) detail_lines() []string {
 }
 
 fn (m &Model) footer_line() string {
+	if m.settings_panel.open {
+		return 'j/k move · enter edit · s save · q close'
+	}
 	if m.pending != none {
 		return 'y remove · d remove + delete file · n cancel'
 	}
@@ -268,6 +271,9 @@ fn box(title string, body []string, width int) []string {
 
 // modal_lines returns the panel that replaces the body, if any.
 fn (m &Model) modal_lines() ?[]string {
+	if m.settings_panel.open {
+		return box('Settings', m.settings_panel.lines(), m.width - 4)
+	}
 	if m.adding {
 		body := [
 			'URL, magnet, or a .torrent / .metalink path',
@@ -304,6 +310,7 @@ fn (m &Model) modal_lines() ?[]string {
 			'c          clear finished rows',
 			's          cycle sort order',
 			'/          filter',
+			',          settings',
 			'?          close this help',
 			'q          save and quit',
 		]

@@ -36,3 +36,18 @@ fn load_settings() Settings {
 	s.speed_limit = util.i64_or(opts['max-download-limit'] or { '' }, s.speed_limit)
 	return s
 }
+
+// save_settings writes the same key=value file the loader reads.
+fn save_settings(s Settings) ! {
+	path := settings_path()
+	os.mkdir_all(os.dir(path))!
+	mut out := ''
+	if s.dir != '' {
+		out += 'dir=${s.dir}\n'
+	}
+	out += 'max-concurrent=${s.max_concurrent}\n'
+	out += 'max-connection-per-server=${s.connections}\n'
+	out += 'min-split-size=${s.min_split}\n'
+	out += 'max-download-limit=${s.speed_limit}\n'
+	os.write_file(path, out)!
+}
