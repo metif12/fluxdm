@@ -174,8 +174,10 @@ $env:FLUXDM_LOCAL_SWARM='1'; v test engine/
   file boundary.
 - Torrent resume re-hashes pieces already on disk, which costs one read pass
   over the existing data at startup.
-- HLS/DASH output is assembled from zero on every run; ranged resume does not
-  apply to a playlist.
+- HLS/DASH assembly resumes from a segment log beside the output: an
+  interrupted download continues at the first missing segment instead of
+  appending the playlist again. A playlist that changed mid-download keeps
+  only the unchanged prefix.
 
 ## Findings
 

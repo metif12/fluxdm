@@ -591,6 +591,9 @@ pub fn (mut e Engine) remove(gid string, delete_file bool) {
 	e.mu.unlock()
 	if remove_now && delete_file {
 		os.rm(path) or {}
+		// An interrupted media assembly keeps its segment log beside the
+		// output; deleting the download must delete the log too.
+		os.rm(media.segment_log_path(path)) or {}
 	}
 }
 
