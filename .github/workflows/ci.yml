@@ -13,7 +13,7 @@ jobs:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: vlang/setup-v@v1.7
         with:
           # fluxdl's torrent module needs net.utp, which is newer than the
