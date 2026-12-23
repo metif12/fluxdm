@@ -353,6 +353,28 @@ fn test_snapshot_carries_the_live_segment_view() {
 	e.shutdown(2000)
 }
 
+fn test_seed_admission_rule() {
+	seedable(&Item{
+		kind:   .torrent
+		status: .complete
+		name:   'ready'
+	}) or { assert false, err.msg() }
+	mut msg := ''
+	seedable(&Item{
+		kind:   .url
+		status: .complete
+		name:   'web'
+	}) or { msg = err.msg() }
+	assert msg.contains('torrent'), msg
+	msg = ''
+	seedable(&Item{
+		kind:   .torrent
+		status: .active
+		name:   'busy'
+	}) or { msg = err.msg() }
+	assert msg.contains('not finished'), msg
+}
+
 fn test_reorder_moves_a_waiting_row() {
 	mut e := new_engine(Config{
 		dir:             scratch_dir('reorder')

@@ -317,6 +317,15 @@ fn test_segment_bar_adds_a_tail_when_it_does_not_fit() {
 	assert term.printable_len(bar) <= m.width, 'the bar fits the width: ${term.printable_len(bar)}'
 }
 
+fn test_seed_key_rejects_a_non_torrent_row() {
+	mut m := new_test_model()
+	mut eng := m.engine
+	eng.add_url('fake://seedme.bin')!
+	mut p := start(m)
+	press(mut p, 'S')
+	assert m.status.contains('only .torrent'), m.status
+}
+
 fn test_marks_apply_actions_in_bulk() {
 	mut m := new_test_model()
 	mut eng := m.engine
