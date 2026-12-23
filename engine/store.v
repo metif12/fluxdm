@@ -36,6 +36,11 @@ pub fn (mut e Engine) save_session(path string) ! {
 		if it.status == .complete || it.status == .removed {
 			continue
 		}
+		// A failed row is restored from the history file when history is on.
+		// Writing it here as well would queue it a second time on the next start.
+		if it.status == .failed && e.config.history_path != '' {
+			continue
+		}
 		mut opts := map[string]string{}
 		opts['dir'] = it.dir
 		opts['out'] = it.out

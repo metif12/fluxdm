@@ -303,3 +303,25 @@ fn test_session_ignores_a_garbage_resume_offset() {
 	assert offset == 0, 'a garbage offset must not be trusted: ${offset}'
 	e.shutdown(2000)
 }
+
+fn test_reorder_moves_a_waiting_row() {
+	mut e := new_engine(Config{
+		dir:             scratch_dir('reorder')
+		max_concurrent:  1
+		fetcher_factory: veryslow_factory
+	})
+	_ := e.add_url('fake://first.bin')!
+	b := e.add_url('fake://second.bin')!
+	c := e.add_url('fake://third.bin')!
+	e.mu.lock()
+	before := e.queued.clone()
+	e.mu.unlock()
+	assert before == [b, c], '${before}'
+	assert e.reorder(c, -1), 'move up'
+	e.mu.lock()
+	after := e.queued.clone()
+	e.mu.unlock()
+	assert after == [c, b], '${after}'
+	assert !e.reorder(c, -1), 'the first waiting row cannot move up'
+	e.shutdown(2000)
+}
