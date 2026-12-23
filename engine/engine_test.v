@@ -67,6 +67,13 @@ fn small_factory(_url string, _live &transfer.LiveProgress, cancel &transfer.Can
 	}
 }
 
+fn veryslow_factory(_url string, _live &transfer.LiveProgress, cancel &transfer.Cancel) &transfer.Fetcher {
+	return &FakeFetcher{
+		delay_ms: 500
+		cancel:   cancel
+	}
+}
+
 fn scratch_dir(name string) string {
 	dir := os.join_path(os.temp_dir(), 'fluxdm-engine-test', name)
 	os.mkdir_all(dir) or {}
@@ -210,4 +217,48 @@ fn test_metalink_expands_and_verifies_sha256() {
 	assert snap.items[0].name == 'one.bin', snap.items[0].name
 	assert snap.items[0].status == .complete, '${snap.items[0].status}'
 	assert snap.items[0].total == 1024, '${snap.items[0].total}'
+}
+
+fn test_remove_while_active_drops_the_row_and_file() {
+	dir := scratch_dir('remove-active')
+	mut e := new_engine(Config{
+		dir:             dir
+		max_concurrent:  1
+		fetcher_factory: veryslow_factory
+	})
+	gid := e.add_url('fake://active.bin')!
+	time.sleep(60 * time.millisecond)
+	path := os.join_path(dir, 'active.bin')
+	assert os.exists(path), 'the worker created its file'
+	e.remove(gid, true)
+	assert e.wait_idle(5000), 'the cancelled worker did not exit'
+	assert e.snapshot().items.len == 0, 'the row is gone'
+	assert !os.exists(path), 'the file is gone'
+}
+
+fn test_pause_a_waiting_row_keeps_it_from_starting() {
+	mut e := new_engine(Config{
+		dir:             scratch_dir('pause-waiting')
+		max_concurrent:  1
+		fetcher_factory: slow_factory
+	})
+	_ := e.add_url('fake://first.bin')!
+	second := e.add_url('fake://second.bin')!
+	e.pause(second)
+	assert e.wait_idle(5000), 'the first download did not finish'
+	mut status := Status.queued
+	for it in e.snapshot().items {
+		if it.id == second {
+			status = it.status
+		}
+	}
+	assert status == .paused, 'a paused waiting row must not start: ${status}'
+	e.resume(second)
+	assert e.wait_idle(5000), 'the resumed row did not finish'
+	for it in e.snapshot().items {
+		if it.id == second {
+			status = it.status
+		}
+	}
+	assert status == .complete, '${status}'
 }
