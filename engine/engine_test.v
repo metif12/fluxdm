@@ -80,14 +80,6 @@ fn scratch_dir(name string) string {
 	return dir
 }
 
-fn test_contiguous_prefix() {
-	assert contiguous_prefix([]) == 0
-	assert contiguous_prefix([ByteRange{ first: 0, last: 9 }]) == 10
-	assert contiguous_prefix([ByteRange{ first: 20, last: 29 }, ByteRange{ first: 0, last: 9 }]) == 10
-	assert contiguous_prefix([ByteRange{ first: 0, last: 9 }, ByteRange{ first: 10, last: 19 }]) == 20
-	assert contiguous_prefix([ByteRange{ first: 5, last: 9 }]) == 0
-}
-
 fn test_queue_respects_slot_cap_and_completes() {
 	mut e := new_engine(Config{
 		dir:             scratch_dir('queue')

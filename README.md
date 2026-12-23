@@ -69,10 +69,9 @@ row reaches `complete`.
 main.v        MVU wiring, add/keys/session, CLI entry points
 view.v        rendering: queue rows, details, help
 model_test.v  headless MVU tests
-engine/       the download queue: slots, workers, resume, session, Metalink
+engine/       the download queue: slots, workers, session, Metalink
   engine.v    queue, worker slots, transport selection
   item.v      Item / Status / Snapshot
-  resume.v    completed ranges and the contiguous prefix
   store.v     fluxdl.session <-> queue
   metalink_add.v  Metalink expansion
 ```

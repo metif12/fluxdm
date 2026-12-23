@@ -9,7 +9,6 @@ import mahdirir.fluxdl.checksum
 import mahdirir.fluxdl.ftp
 import mahdirir.fluxdl.link
 import mahdirir.fluxdl.media
-import mahdirir.fluxdl.plan
 import mahdirir.fluxdl.sftp
 import mahdirir.fluxdl.torrent
 import mahdirir.fluxdl.transfer
@@ -214,7 +213,7 @@ fn (mut e Engine) run(gid string) {
 	kind := it.kind
 	e.mu.unlock()
 
-	log := &RangeLog{}
+	log := transfer.new_segment_log()
 	mut value := i64(0)
 	mut failure := ''
 	if kind == .torrent || kind == .magnet {
@@ -233,7 +232,7 @@ fn (mut e Engine) run(gid string) {
 
 // run_fetch drives one address through fluxdl's transfer manager. Mirror URLs
 // are tried in order until one answers the probe.
-fn (mut e Engine) run_fetch(gid string, live &transfer.LiveProgress, cancel &transfer.Cancel, log &RangeLog) !i64 {
+fn (mut e Engine) run_fetch(gid string, live &transfer.LiveProgress, cancel &transfer.Cancel, log &transfer.SegmentLog) !i64 {
 	e.mu.lock()
 	if gid !in e.items {
 		e.mu.unlock()
@@ -279,8 +278,7 @@ fn (mut e Engine) run_fetch(gid string, live &transfer.LiveProgress, cancel &tra
 			last_error = 'engine: no transport for ${uri}'
 			continue
 		}
-		probe := &TrackingFetcher{ inner: candidate, ranges: log }
-		meta = probe.head(uri) or {
+		meta = candidate.head(uri) or {
 			last_error = err.msg()
 			continue
 		}
@@ -304,7 +302,6 @@ fn (mut e Engine) run_fetch(gid string, live &transfer.LiveProgress, cancel &tra
 		// A media file is assembled from zero; ranged resume does not apply.
 		start = 0
 	}
-	tracked := &TrackingFetcher{ inner: fetcher, ranges: log }
 	n := transfer.download_with_meta(chosen, meta, meta.length, start, path, transfer.Options{
 		connections:   e.config.connections
 		min_segment:   e.config.min_split
@@ -315,7 +312,8 @@ fn (mut e Engine) run_fetch(gid string, live &transfer.LiveProgress, cancel &tra
 		// chunks through the fetcher conf; the segment fallback would count
 		// those bytes a second time.
 		live_progress: if chunk_sink || kind == .media { unsafe { nil } } else { live }
-	}, tracked, mut progress)!
+		segment_log:   log
+	}, fetcher, mut progress)!
 	if expected_hash != '' {
 		valid := checksum.verify_file(path, expected_hash)!
 		if !valid {
@@ -588,21 +586,6 @@ pub fn (mut e Engine) shutdown(timeout_ms int) {
 	e.wait_idle(timeout_ms)
 }
 
-// TrackingFetcher records every fully written segment for safe resume.
-struct TrackingFetcher {
-	inner  &transfer.Fetcher
-	ranges &RangeLog
-}
+// TrackingFetcher is gone: transfer.SegmentLog records completed ranges inside
+// the manager, so fluxdm shares one implementation with the daemon.
 
-fn (f TrackingFetcher) head(url string) !transfer.Meta {
-	return f.inner.head(url)
-}
-
-fn (f TrackingFetcher) fetch(url string, seg plan.Segment, path string) !i64 {
-	n := f.inner.fetch(url, seg, path)!
-	if n == seg.len() {
-		mut ranges := f.ranges
-		ranges.record(seg.first, seg.last)
-	}
-	return n
-}
