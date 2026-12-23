@@ -42,6 +42,9 @@ shrinks to two lines. Mouse clicks and scrolling work in both modes.
   reordering of waiting rows.
 - **Persistent state**: the unfinished queue and the Done/Error history come
   back after a restart.
+- **Seeding controls**: a finished torrent can be served to inbound peers with
+  `S`, showing uploaded bytes and connected peers; `S` again stops it, and
+  quitting stops every seed loop.
 - **Keyboard-first, mouse-aware**: sections, filtering, sorting and a help
   overlay.
 - **Testable without a terminal**: the engine is driven by fake transports, and
@@ -94,6 +97,7 @@ row reaches `complete`.
 | `/` | filter the current section (`esc` clears while editing) |
 | `enter` | queue what was typed (`esc` cancels) |
 | `p` | pause / resume the selected row (or all marked rows) |
+| `S` | start / stop seeding a finished torrent |
 | `v` / `V` | mark a row / clear all marks |
 | `L` | toggle the event log pane |
 | `x` / `X` | remove the row / remove and delete its file |

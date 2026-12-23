@@ -34,7 +34,10 @@ pub mut:
 	// speed_limit caps bytes/sec across each download; 0 is unlimited.
 	speed_limit i64
 	// history_path is where terminal rows are persisted. Empty disables history.
-	history_path    string
+	history_path string
+	// seed_port is the first inbound port a seed loop tries; a busy port
+	// moves to the next one.
+	seed_port       int = 6881
 	fetcher_factory ?FetcherFactory
 }
 
@@ -51,7 +54,11 @@ pub mut:
 mut:
 	cancels  map[string]&transfer.Cancel
 	progress map[string]&transfer.LiveProgress
-	next_id  int
+	// seeds are the completed torrents currently being served; seed_errors
+	// keeps a failed start visible until the next attempt.
+	seeds       map[string]&SeedJob
+	seed_errors map[string]string
+	next_id     int
 	// history_dirty says a terminal row changed since the last flush. It is
 	// guarded by mu; the file itself is only written with the lock released.
 	history_dirty bool
@@ -74,10 +81,12 @@ pub fn new_engine(config Config) &Engine {
 		cfg.connections = 4
 	}
 	return &Engine{
-		items:    map[string]&Item{}
-		cancels:  map[string]&transfer.Cancel{}
-		progress: map[string]&transfer.LiveProgress{}
-		config:   cfg
+		items:       map[string]&Item{}
+		cancels:     map[string]&transfer.Cancel{}
+		progress:    map[string]&transfer.LiveProgress{}
+		seeds:       map[string]&SeedJob{}
+		seed_errors: map[string]string{}
+		config:      cfg
 	}
 }
 
@@ -572,6 +581,12 @@ pub fn (mut e Engine) remove(gid string, delete_file bool) {
 			e.progress.delete(gid)
 			remove_now = true
 		}
+		if job := e.seeds[gid] {
+			mut c := job.cancel
+			c.stop()
+			e.seeds.delete(gid)
+		}
+		e.seed_errors.delete(gid)
 	}
 	e.mu.unlock()
 	if remove_now && delete_file {
@@ -615,6 +630,15 @@ pub fn (mut e Engine) snapshot() Snapshot {
 			uploaded = live.uploaded
 			segments = live.segments
 		}
+		mut seeding := false
+		if job := e.seeds[gid] {
+			seeding = true
+			mut lp := job.live
+			live := lp.snapshot()
+			peers += live.peers
+			uploaded += live.uploaded
+		}
+		seed_error := e.seed_errors[gid] or { '' }
 		match it.status {
 			.active { active++ }
 			.queued { queued++ }
@@ -637,6 +661,8 @@ pub fn (mut e Engine) snapshot() Snapshot {
 			seeds:          seeds
 			uploaded:       uploaded
 			segments:       segments
+			seeding:        seeding
+			seed_error:     seed_error
 		}
 	}
 	return Snapshot{
@@ -672,6 +698,7 @@ pub fn (mut e Engine) shutdown(timeout_ms int) {
 	}
 	e.mu.unlock()
 	e.wait_idle(timeout_ms)
+	e.stop_seeds(timeout_ms)
 }
 
 // TrackingFetcher is gone: transfer.SegmentLog records completed ranges inside

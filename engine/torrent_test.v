@@ -106,4 +106,39 @@ fn test_engine_downloads_a_torrent_from_a_local_swarm() {
 	assert status == .complete, '${status} after ${done} bytes'
 	got := os.read_bytes(os.join_path(out_dir, name)) or { panic(err.msg()) }
 	assert got == data, 'downloaded bytes differ from the seeded payload'
+
+	// The finished row can be served and stopped again.
+	e.seed(gid)!
+	mut seeding := false
+	for _ in 0 .. 200 {
+		snap := e.snapshot()
+		for item in snap.items {
+			if item.id == gid && item.seeding {
+				seeding = true
+			}
+		}
+		if seeding {
+			break
+		}
+		time.sleep(10 * time.millisecond)
+	}
+	assert seeding, 'the completed torrent should be seeding'
+	e.stop_seed(gid)
+	mut stopped := false
+	for _ in 0 .. 300 {
+		snap := e.snapshot()
+		mut any_seeding := false
+		for item in snap.items {
+			if item.id == gid && item.seeding {
+				any_seeding = true
+			}
+		}
+		if !any_seeding {
+			stopped = true
+			break
+		}
+		time.sleep(10 * time.millisecond)
+	}
+	assert stopped, 'stop_seed ends the loop within the accept timeout'
+	e.shutdown(2000)
 }

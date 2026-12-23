@@ -76,6 +76,9 @@ pub:
 	seeds          int
 	uploaded       i64
 	segments       []transfer.SegmentSnapshot
+	// seeding is set while a completed torrent is being served.
+	seeding    bool
+	seed_error string
 }
 
 // Snapshot is one consistent view of the queue for the UI tick.

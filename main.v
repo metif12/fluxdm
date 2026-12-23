@@ -431,6 +431,35 @@ fn (mut m Model) reorder_selected(delta int) {
 	}
 }
 
+// toggle_seed starts or stops serving the selected completed torrents.
+fn (mut m Model) toggle_seed() {
+	targets := m.targets()
+	mut eng := m.engine
+	mut started := 0
+	mut stopped := 0
+	for item in targets {
+		if item.seeding {
+			eng.stop_seed(item.id)
+			stopped++
+			m.log_event('stopping seed: ${item.name}')
+		} else {
+			eng.seed(item.id) or {
+				m.status = err.msg()
+				continue
+			}
+			started++
+			m.log_event('seeding: ${item.name}')
+		}
+	}
+	if started > 0 {
+		m.status = 'seeding ${started} torrent(s)'
+	}
+	if stopped > 0 {
+		m.status = 'stopped seeding ${stopped} torrent(s)'
+	}
+	m.refresh()
+}
+
 // clear_finished drops Done and Error rows; files stay on disk.
 fn (mut m Model) clear_finished() {
 	mut eng := m.engine
@@ -669,6 +698,7 @@ fn (mut m Model) handle_key(msg termkit.KeyMsg) (termkit.Model, termkit.Cmd) {
 		'x' { m.request_remove(false) }
 		'X' { m.request_remove(true) }
 		'r' { m.retry_targets() }
+		'S' { m.toggle_seed() }
 		'v' { m.mark_selected() }
 		'V' { m.marked = map[string]bool{} }
 		'L' { m.show_log = !m.show_log }

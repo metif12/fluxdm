@@ -254,7 +254,13 @@ fn (m &Model) detail_lines() []string {
 		out << fit(' segments ${item.segments_done}/${item.segments_total} done · ${open} open', m.width)
 		out << m.segment_bar(item.segments)
 	}
-	if item.peers > 0 || item.uploaded > 0 {
+	if item.seeding {
+		mut line := ' seeding · up ${human(item.uploaded)}'
+		if item.peers > 0 {
+			line += ' · peers ${item.peers}'
+		}
+		out << fit(line, m.width)
+	} else if item.peers > 0 || item.uploaded > 0 {
 		mut peer_line := ' peers ${item.peers}'
 		if item.seeds > 0 {
 			peer_line += ' · seeds ${item.seeds}'
@@ -263,6 +269,9 @@ fn (m &Model) detail_lines() []string {
 			peer_line += ' · up ${human(item.uploaded)}'
 		}
 		out << fit(peer_line, m.width)
+	}
+	if item.seed_error != '' {
+		out << ' ' + style.Style{ fg: '31' }.apply(fit('seed: ${item.seed_error}', m.width - 1))
 	}
 	return out
 }
@@ -328,7 +337,7 @@ fn (m &Model) footer_line() string {
 	if m.status != '' {
 		return m.status
 	}
-	return 'a add · p pause/resume · x remove · v mark · L log · s sort · / filter · ? help · q quit'
+	return 'a add · p pause/resume · x remove · S seed · v mark · L log · s sort · / filter · ? help · q quit'
 }
 
 // box draws a bordered panel of the given width.
@@ -378,6 +387,7 @@ fn (m &Model) modal_lines() ?[]string {
 			'j / k      move',
 			'a          add a download',
 			'p          pause or resume',
+			'S          seed / stop seeding a finished torrent',
 			'v / V      mark a row / clear marks',
 			'L          toggle the event log',
 			'x / X      remove / remove and delete',
