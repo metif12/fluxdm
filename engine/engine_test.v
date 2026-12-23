@@ -1,6 +1,7 @@
 module engine
 
 import mahdirir.fluxdl.checksum
+import mahdirir.fluxdl.media
 import mahdirir.fluxdl.plan
 import mahdirir.fluxdl.session
 import mahdirir.fluxdl.transfer
@@ -150,9 +151,12 @@ fn test_remove_drops_the_row_and_the_file() {
 	gid := e.add_url('fake://remove.bin')!
 	assert e.wait_idle(3000), 'the download did not finish'
 	assert os.exists(os.join_path(dir, 'remove.bin')), 'the download wrote its file'
+	sidecar := media.segment_log_path(os.join_path(dir, 'remove.bin'))
+	os.write_file(sidecar, '0\t4\tfake://remove.bin\n') or { panic(err.msg()) }
 	e.remove(gid, true)
 	assert e.snapshot().items.len == 0, 'the row is gone'
 	assert !os.exists(os.join_path(dir, 'remove.bin')), 'the file is gone'
+	assert !os.exists(sidecar), 'the segment log is gone with the file'
 }
 
 fn test_failure_is_reported_with_its_error() {
