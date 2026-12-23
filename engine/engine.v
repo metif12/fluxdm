@@ -32,7 +32,9 @@ pub mut:
 	connections    int = 4
 	min_split      i64 = 1048576
 	// speed_limit caps bytes/sec across each download; 0 is unlimited.
-	speed_limit     i64
+	speed_limit i64
+	// history_path is where terminal rows are persisted. Empty disables history.
+	history_path    string
 	fetcher_factory ?FetcherFactory
 }
 
@@ -50,6 +52,9 @@ mut:
 	cancels  map[string]&transfer.Cancel
 	progress map[string]&transfer.LiveProgress
 	next_id  int
+	// history_dirty says a terminal row changed since the last flush. It is
+	// guarded by mu; the file itself is only written with the lock released.
+	history_dirty bool
 }
 
 // new_engine creates an empty queue. A missing dir falls back to FLUXDL_DIR,
@@ -392,6 +397,7 @@ fn (mut e Engine) finish(gid string, value i64, failure string, prefix i64) {
 		it.resume_at = prefix
 		if it.status == .active {
 			it.status = .failed
+			e.history_dirty = true
 		}
 		e.mu.unlock()
 		e.pump()
@@ -404,6 +410,7 @@ fn (mut e Engine) finish(gid string, value i64, failure string, prefix i64) {
 	if it.status == .active {
 		it.status = .complete
 		it.resume_at = it.total
+		e.history_dirty = true
 		// A media transfer learns its length only by fetching it.
 		if it.total == 0 {
 			it.total = done_now
@@ -466,6 +473,10 @@ pub fn (mut e Engine) resume(gid string) {
 			return
 		}
 		if it.status == .paused || it.status == .failed {
+			if it.status == .failed {
+				// A retried row leaves the history until it is terminal again.
+				e.history_dirty = true
+			}
 			it.status = .queued
 			it.error = ''
 			it.base_done = it.resume_at
@@ -496,6 +507,7 @@ pub fn (mut e Engine) remove(gid string, delete_file bool) {
 			e.mu.unlock()
 			return
 		}
+		was_terminal := it.status == .complete || it.status == .failed
 		it.status = .removed
 		it.delete_file = delete_file
 		path = os.join_path(it.dir, it.out)
@@ -505,6 +517,10 @@ pub fn (mut e Engine) remove(gid string, delete_file bool) {
 			cancel.stop()
 		}
 		if gid !in e.active {
+			if was_terminal {
+				// A removed history row must leave the file on the next flush.
+				e.history_dirty = true
+			}
 			e.items.delete(gid)
 			e.order = e.order.filter(|x| x != gid)
 			e.cancels.delete(gid)
