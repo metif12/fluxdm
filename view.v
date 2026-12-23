@@ -1,6 +1,7 @@
 module main
 
 import engine
+import mahdirir.fluxdl.transfer
 import mahdirir.termkit.style
 import mahdirir.termkit.widgets
 import term
@@ -248,7 +249,67 @@ fn (m &Model) detail_lines() []string {
 		}
 		out << fit(line, m.width)
 	}
+	if item.segments_total > 0 {
+		open := item.segments.filter(it.active).len
+		out << fit(' segments ${item.segments_done}/${item.segments_total} done · ${open} open', m.width)
+		out << m.segment_bar(item.segments)
+	}
+	if item.peers > 0 || item.uploaded > 0 {
+		mut peer_line := ' peers ${item.peers}'
+		if item.seeds > 0 {
+			peer_line += ' · seeds ${item.seeds}'
+		}
+		if item.uploaded > 0 {
+			peer_line += ' · up ${human(item.uploaded)}'
+		}
+		out << fit(peer_line, m.width)
+	}
 	return out
+}
+
+// segment_cell renders one segment as four cells: full when it closed, a fill
+// while it runs, empty when its worker stopped without finishing.
+fn segment_cell(seg transfer.SegmentSnapshot) string {
+	if seg.closed {
+		return style.Style{ fg: '32' }.apply('████')
+	}
+	if seg.active {
+		span := seg.last - seg.first + 1
+		mut fill := 2
+		if span > 0 {
+			fill = int(f64(seg.done) / f64(span) * 4.0)
+			if fill < 1 {
+				fill = 1
+			}
+			if fill > 3 {
+				fill = 3
+			}
+		}
+		return style.Style{ fg: '33' }.apply('▓'.repeat(fill) + '░'.repeat(4 - fill))
+	}
+	if seg.done > 0 {
+		return style.Style{ fg: '31' }.apply('▒▒▒▒')
+	}
+	return style.Style{ fg: '90' }.apply('░░░░')
+}
+
+// segment_bar draws one cell per segment until the width runs out, then a +N
+// tail. Offset order is kept, so a stalled early range is visible as a gap.
+fn (m &Model) segment_bar(segments []transfer.SegmentSnapshot) string {
+	avail := if m.width > 2 { m.width - 2 } else { 1 }
+	mut room := avail / 5
+	if room < 1 {
+		room = 1
+	}
+	mut cells := []string{}
+	shown := if segments.len > room { room - 1 } else { segments.len }
+	for i in 0 .. shown {
+		cells << segment_cell(segments[i])
+	}
+	if segments.len > room {
+		cells << '+${segments.len - shown}'
+	}
+	return ' ' + cells.join(' ')
 }
 
 fn (m &Model) footer_line() string {
@@ -365,7 +426,7 @@ fn (mut m Model) view() string {
 	}
 	lines << rule(m.width)
 	details := m.detail_lines()
-	keep := if m.width < 80 { 2 } else { 4 }
+	keep := if m.width < 80 { 3 } else { 7 }
 	for i in 0 .. keep {
 		lines << if i < details.len { fit(details[i], m.width) } else { '' }
 	}

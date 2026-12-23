@@ -5,6 +5,7 @@ import mahdirir.fluxdl.plan
 import mahdirir.fluxdl.transfer
 import mahdirir.termkit
 import os
+import term
 import time
 
 // ModelFetcher is a deterministic transport for driving the MVU loop without
@@ -248,6 +249,72 @@ fn test_open_target_only_returns_existing_paths() {
 	assert open_target(file, false) or { '' } == file
 	assert open_target(file, true) or { '' } == dir
 	assert open_target(os.join_path(dir, 'missing.bin'), false) == none
+}
+
+fn test_details_show_the_segment_and_peer_view() {
+	mut m := new_test_model()
+	m.width = 100
+	m.height = 30
+	m.snap = engine.Snapshot{
+		items: [
+			engine.ItemSnapshot{
+				id:             'g1'
+				kind:           .url
+				uri:            'fake://seg.bin'
+				name:           'seg.bin'
+				status:         .active
+				total:          100
+				done:           50
+				error:          ''
+				path:           'C:\\tmp\\seg.bin'
+				segments_total: 3
+				segments_done:  1
+				peers:          4
+				seeds:          2
+				uploaded:       2048
+				segments:       [
+					transfer.SegmentSnapshot{
+						first:  0
+						last:   9
+						done:   10
+						closed: true
+					},
+					transfer.SegmentSnapshot{
+						first:  10
+						last:   19
+						done:   5
+						active: true
+					},
+					transfer.SegmentSnapshot{
+						first: 20
+						last:  29
+					},
+				]
+			},
+		]
+	}
+	m.selected = 0
+	view := m.view()
+	assert view.contains('segments 1/3 done · 1 open'), view
+	assert view.contains('peers 4 · seeds 2 · up 2.0KiB'), view
+	assert view.contains('████'), 'a closed segment is a full cell: ${view}'
+	assert view.contains('▓'), 'an active segment has a fill: ${view}'
+}
+
+fn test_segment_bar_adds_a_tail_when_it_does_not_fit() {
+	mut m := new_test_model()
+	m.width = 34
+	mut segs := []transfer.SegmentSnapshot{}
+	for i in 0 .. 20 {
+		segs << transfer.SegmentSnapshot{
+			first:  i64(i) * 10
+			last:   i64(i) * 10 + 9
+			closed: true
+		}
+	}
+	bar := m.segment_bar(segs)
+	assert bar.contains('+'), 'a long segment list ends in a +N tail: ${bar}'
+	assert term.printable_len(bar) <= m.width, 'the bar fits the width: ${term.printable_len(bar)}'
 }
 
 fn test_marks_apply_actions_in_bulk() {

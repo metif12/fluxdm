@@ -36,7 +36,8 @@ shrinks to two lines. Mouse clicks and scrolling work in both modes.
 - **Multi-connection HTTP(S)** with mirror failover and resume from the
   contiguous verified prefix, never from a guessed file size.
 - **Live progress** per chunk, segment, media segment or torrent piece, with
-  speed, ETA and a header sparkline.
+  speed, ETA and a header sparkline, plus a per-item segment strip and
+  peer/seed/upload counters in the details pane.
 - **Pause, resume, retry, remove** - with or without the partial file - and
   reordering of waiting rows.
 - **Persistent state**: the unfinished queue and the Done/Error history come

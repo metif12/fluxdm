@@ -69,6 +69,13 @@ pub:
 	done   i64
 	error  string
 	path   string
+	// The live view below is filled for rows with a running transfer.
+	segments_total int
+	segments_done  int
+	peers          int
+	seeds          int
+	uploaded       i64
+	segments       []transfer.SegmentSnapshot
 }
 
 // Snapshot is one consistent view of the queue for the UI tick.

@@ -318,6 +318,41 @@ fn test_session_ignores_a_garbage_resume_offset() {
 	e.shutdown(2000)
 }
 
+fn test_snapshot_carries_the_live_segment_view() {
+	mut e := new_engine(Config{
+		dir:             scratch_dir('live-segment-view')
+		max_concurrent:  1
+		fetcher_factory: veryslow_factory
+	})
+	gid := e.add_url('fake://view.bin')!
+	mut seen := false
+	for _ in 0 .. 200 {
+		snap := e.snapshot()
+		if snap.items.len > 0 && snap.items[0].segments_total > 0 {
+			seen = true
+			break
+		}
+		time.sleep(5 * time.millisecond)
+	}
+	assert seen, 'the active row never reported segments'
+	item := e.snapshot().items[0]
+	assert item.segments_total >= 1, '${item.segments_total}'
+	mut open := 0
+	for seg in item.segments {
+		if seg.active {
+			open++
+		}
+	}
+	assert open >= 1, 'a running transfer has an open segment'
+	e.mu.lock()
+	mut lp := e.progress[gid] or { transfer.new_live_progress() }
+	lp.set_peers(3)
+	e.mu.unlock()
+	next := e.snapshot()
+	assert next.items[0].peers == 3, '${next.items[0].peers}'
+	e.shutdown(2000)
+}
+
 fn test_reorder_moves_a_waiting_row() {
 	mut e := new_engine(Config{
 		dir:             scratch_dir('reorder')

@@ -598,9 +598,22 @@ pub fn (mut e Engine) snapshot() Snapshot {
 			continue
 		}
 		mut done := it.done
+		mut segments_total := 0
+		mut segments_done := 0
+		mut peers := 0
+		mut seeds := 0
+		mut uploaded := i64(0)
+		mut segments := []transfer.SegmentSnapshot{}
 		if it.status == .active {
 			mut lp := e.progress[gid] or { transfer.new_live_progress() }
 			done = it.base_done + lp.get()
+			live := lp.snapshot()
+			segments_total = live.segments_total
+			segments_done = live.segments_done
+			peers = live.peers
+			seeds = live.seeds
+			uploaded = live.uploaded
+			segments = live.segments
 		}
 		match it.status {
 			.active { active++ }
@@ -609,15 +622,21 @@ pub fn (mut e Engine) snapshot() Snapshot {
 			else {}
 		}
 		items << ItemSnapshot{
-			id:     it.id
-			kind:   it.kind
-			uri:    it.uris[0]
-			name:   it.name
-			status: it.status
-			total:  it.total
-			done:   done
-			error:  it.error
-			path:   os.join_path(it.dir, it.out)
+			id:             it.id
+			kind:           it.kind
+			uri:            it.uris[0]
+			name:           it.name
+			status:         it.status
+			total:          it.total
+			done:           done
+			error:          it.error
+			path:           os.join_path(it.dir, it.out)
+			segments_total: segments_total
+			segments_done:  segments_done
+			peers:          peers
+			seeds:          seeds
+			uploaded:       uploaded
+			segments:       segments
 		}
 	}
 	return Snapshot{
