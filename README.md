@@ -25,6 +25,10 @@ The project depends on `mahdirir.fluxdl` and `mahdirir.termkit`. During
 development both are linked to their checkouts in `C:\Users\MR\Projects`
 (`v link` / a junction in `~/.vmodules/mahdirir`).
 
+fluxdm needs the fluxdl checkout that carries `transfer.LiveProgress` and
+`transfer.SegmentLog`; an older vpm install of fluxdl will not compile it.
+The findings that drove those changes are in [`docs/FINDINGS.md`](docs/FINDINGS.md).
+
 ## Run
 
 ```powershell
