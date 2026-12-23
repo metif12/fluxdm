@@ -1,7 +1,13 @@
 # fluxdm
 
-A terminal download manager built on [fluxdl](https://github.com/mahdirir/fluxdl)
-and [termkit](https://github.com/mahdirir/termkit).
+A terminal download manager for [V](https://vlang.io), built on
+[fluxdl](https://github.com/mahdirir/fluxdl) and
+[termkit](https://github.com/mahdirir/termkit).
+
+fluxdm puts a lazygit-style interface on the fluxdl engine: a section rail, a
+live queue with per-row progress, and details underneath. HTTP(S), FTP, SFTP,
+HLS/DASH, BitTorrent and Metalink all land in the same window, with
+pause/resume, mirror failover, safe resume and a queue that survives restarts.
 
 ```
  fluxdm v0.2.0                                        ↓ 8.4 MiB/s  ▁▂▄▆█   3 waiting
@@ -21,7 +27,38 @@ and [termkit](https://github.com/mahdirir/termkit).
 ```
 
 Below 80 columns the section rail becomes a tab strip and the details pane
-shrinks to two lines.
+shrinks to two lines. Mouse clicks and scrolling work in both modes.
+
+## Features
+
+- **One queue for every transport**: HTTP(S), FTP, SFTP, HLS, DASH, torrents,
+  magnets and Metalink documents.
+- **Multi-connection HTTP(S)** with mirror failover and resume from the
+  contiguous verified prefix, never from a guessed file size.
+- **Live progress** per chunk, segment, media segment or torrent piece, with
+  speed, ETA and a header sparkline.
+- **Pause, resume, retry, remove** - with or without the partial file - and
+  reordering of waiting rows.
+- **Persistent state**: the unfinished queue and the Done/Error history come
+  back after a restart.
+- **Keyboard-first, mouse-aware**: sections, filtering, sorting and a help
+  overlay.
+- **Testable without a terminal**: the engine is driven by fake transports, and
+  the MVU loop is tested headlessly.
+
+## Requirements
+
+- V 0.5.3 or newer (the installed compiler on the development machine).
+- `mahdirir.fluxdl` and `mahdirir.termkit`, installed from vpm:
+
+  ```powershell
+  v install mahdirir.fluxdl
+  v install mahdirir.termkit
+  ```
+
+  fluxdm uses fluxdl's live progress and segment log (`transfer.LiveProgress`,
+  `transfer.SegmentLog`). Until the next fluxdl release carries them, install
+  fluxdl from its git branch instead of vpm.
 
 ## Build
 
@@ -29,21 +66,13 @@ shrinks to two lines.
 v build .
 ```
 
-The project depends on `mahdirir.fluxdl` and `mahdirir.termkit`. During
-development both are linked to their checkouts in `C:\Users\MR\Projects`
-(`v link` / a junction in `~/.vmodules/mahdirir`).
-
-fluxdm needs the fluxdl checkout that carries `transfer.LiveProgress` and
-`transfer.SegmentLog`; an older vpm install of fluxdl will not compile it.
-The findings that drove those changes are in [`docs/FINDINGS.md`](docs/FINDINGS.md).
-
 ## Run
 
 ```powershell
 .\fluxdm.exe
 ```
 
-Non-interactive checks used by CI and during development:
+Non-interactive checks used during development:
 
 ```powershell
 .\fluxdm.exe --check                    # imports resolve, no TUI
@@ -57,7 +86,7 @@ row reaches `complete`.
 
 | Key | Action |
 |---|---|
-| `1`–`5` | jump to a section (Active, Waiting, Paused, Done, Error) |
+| `1`-`5` | jump to a section (Active, Waiting, Paused, Done, Error) |
 | `tab`, `h` / `l` | switch between the section rail and the list |
 | `j` / `k`, arrows | move in the focused pane |
 | `a` | add a URL, magnet, `.torrent` or Metalink path |
@@ -77,32 +106,6 @@ row reaches `complete`.
 Done and Error rows persist across restarts (`~/.fluxdm/history.txt`); the
 unfinished queue is saved to `~/.fluxdm/session.txt`.
 
-## What it downloads
-
-- HTTP(S) URLs, multi-connection with resume from the contiguous byte prefix
-- FTP and SFTP URLs
-- HLS (`.m3u8`) and DASH (`.mpd`) manifests
-- `.torrent` files and magnet links
-- Metalink 3/4 documents (local path or URL), with mirror URLs, SHA-256
-  verification and chunk hashes
-
-## Layout
-
-```
-main.v        MVU wiring, add/keys/session, CLI entry points
-view.v        rendering: queue rows, details, help
-model_test.v  headless MVU tests
-engine/       the download queue: slots, workers, session, Metalink
-  engine.v    queue, worker slots, transport selection
-  item.v      Item / Status / Snapshot
-  store.v     fluxdl.session <-> queue
-  metalink_add.v  Metalink expansion
-```
-
-The engine owns one mutex around queue state; worker threads only touch
-atomic byte sinks and the queue under that lock. The UI thread polls a
-snapshot every 200 ms, so the model is never shared with a worker.
-
 ## Configuration
 
 `~/.fluxdm/config.conf`, in the same key=value format fluxdl reads:
@@ -115,8 +118,46 @@ min-split-size=1048576
 max-download-limit=0
 ```
 
-`FLUXDM_DIR` overrides `dir`. The queue is saved on a clean quit or Ctrl-C to
-`~/.fluxdm/session.txt` in aria2's session format.
+`FLUXDM_DIR` overrides `dir`.
+
+## What it downloads
+
+- HTTP(S) URLs, multi-connection with resume from the contiguous byte prefix
+- FTP and SFTP URLs
+- HLS (`.m3u8`) and DASH (`.mpd`) manifests
+- `.torrent` files and magnet links
+- Metalink 3/4 documents (local path or URL), with mirror URLs, SHA-256
+  verification and chunk hashes
+
+## How it is put together
+
+```
+main.v        MVU wiring: model, keys, sections, filter, confirmation
+view.v        rendering: rail, rows, details, footer, modal panels
+model_test.v  headless MVU tests
+engine/       the download queue
+  engine.v      slots, workers, reorder, transport selection
+  item.v        Item / Status / Snapshot
+  store.v       fluxdl.session <-> queue
+  history.v     persisted Done/Error rows
+  metalink_add.v  Metalink expansion
+```
+
+The engine owns one mutex around queue state; worker threads only touch atomic
+byte sinks and the queue under that lock. The UI thread polls a snapshot every
+200 ms, so the model is never shared with a worker.
+
+## Tests
+
+```powershell
+v test . engine/     # model, engine, history and the gated swarm test
+```
+
+The loopback swarm test runs only when asked:
+
+```powershell
+$env:FLUXDM_LOCAL_SWARM='1'; v test engine/
+```
 
 ## Limits
 
@@ -125,10 +166,14 @@ max-download-limit=0
   file boundary.
 - Torrent resume re-hashes pieces already on disk, which costs one read pass
   over the existing data at startup.
-- The window is keyboard-only; mouse support is not wired.
-- The queue is saved on a clean quit or Ctrl-C to `~/.fluxdm/session.txt`.
+- HLS/DASH output is assembled from zero on every run; ranged resume does not
+  apply to a playlist.
 
 ## Findings
 
 Library bugs found while building this are logged in
 [`docs/FINDINGS.md`](docs/FINDINGS.md), with their fixes and test evidence.
+
+## License
+
+MIT - see [LICENSE](LICENSE).
