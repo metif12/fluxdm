@@ -548,7 +548,7 @@ fn (mut m Model) do_remove(ids []string, delete_file bool) {
 
 // body_height is the number of list rows between the header and the details.
 fn (m &Model) body_height() int {
-	fixed := if m.width < 80 { 8 } else { 9 }
+	fixed := if m.width < 80 { 9 } else { 12 }
 	h := m.height - fixed
 	return if h > 3 { h } else { 3 }
 }
