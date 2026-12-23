@@ -588,4 +588,3 @@ pub fn (mut e Engine) shutdown(timeout_ms int) {
 
 // TrackingFetcher is gone: transfer.SegmentLog records completed ranges inside
 // the manager, so fluxdm shares one implementation with the daemon.
-
