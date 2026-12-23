@@ -100,7 +100,7 @@ fn (mut e Engine) run_seed(gid string, meta &torrent.Torrent, dir string, cancel
 	}
 	e.mu.lock()
 	e.seeds.delete(gid)
-	if last_error != '' {
+	if last_error != '' && gid in e.items {
 		e.seed_errors[gid] = last_error
 	}
 	e.mu.unlock()
