@@ -199,3 +199,53 @@ fn test_mouse_selects_a_list_row_and_a_rail_section() {
 	p.process_queue()
 	assert m.section == .waiting, '${m.section}'
 }
+
+fn test_reorder_follows_the_row() {
+	mut eng := engine.new_engine(engine.Config{
+		dir:             model_test_dir()
+		max_concurrent:  1
+		fetcher_factory: model_factory
+	})
+	_ := eng.add_url('fake://first.bin')!
+	eng.add_url('fake://second.bin')!
+	eng.add_url('fake://third.bin')!
+	mut m := &Model{ engine: eng }
+	mut p := start(m)
+	press(mut p, '2')
+	press(mut p, termkit.key_tab)
+	assert m.visible_items().len == 2, '${m.visible_items().len}'
+	press(mut p, 'j')
+	selected := m.selected_item() or { panic('no selection') }
+	press(mut p, 'K')
+	names := m.visible_items().map(it.name)
+	assert names[0] == selected.name, '${names}'
+}
+
+fn test_clear_finished_rows() {
+	mut m := new_test_model()
+	mut eng := m.engine
+	eng.add_url('fake://done.bin')!
+	mut p := start(m)
+	mut complete := false
+	for _ in 0 .. 500 {
+		p.send(termkit.TickMsg{ id: 1 })
+		p.process_queue()
+		if m.snap.items.len > 0 && m.snap.items[0].status == .complete {
+			complete = true
+			break
+		}
+		time.sleep(10 * time.millisecond)
+	}
+	assert complete, 'the fake download did not finish'
+	press(mut p, 'c')
+	assert m.snap.items.len == 0, '${m.snap.items.len}'
+}
+
+fn test_open_target_only_returns_existing_paths() {
+	dir := model_test_dir()
+	file := os.join_path(dir, 'open-me.bin')
+	os.write_file(file, 'x') or { panic(err.msg()) }
+	assert open_target(file, false) or { '' } == file
+	assert open_target(file, true) or { '' } == dir
+	assert open_target(os.join_path(dir, 'missing.bin'), false) == none
+}

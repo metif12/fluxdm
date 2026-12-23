@@ -496,6 +496,44 @@ pub fn (mut e Engine) retry(gid string) {
 	e.resume(gid)
 }
 
+// order_index finds value in a string list, or -1.
+fn order_index(list []string, value string) int {
+	for i, v in list {
+		if v == value {
+			return i
+		}
+	}
+	return -1
+}
+
+// reorder moves a waiting row by delta positions. Active rows cannot move:
+// their slot is already running. Returns whether the order changed.
+pub fn (mut e Engine) reorder(gid string, delta int) bool {
+	e.mu.lock()
+	defer {
+		e.mu.unlock()
+	}
+	at := order_index(e.queued, gid)
+	if at < 0 {
+		return false
+	}
+	to := at + delta
+	if to < 0 || to >= e.queued.len {
+		return false
+	}
+	other := e.queued[to]
+	e.queued[at] = other
+	e.queued[to] = gid
+	// Keep the display order in step with the start order.
+	a := order_index(e.order, gid)
+	b := order_index(e.order, other)
+	if a >= 0 && b >= 0 {
+		e.order[a] = other
+		e.order[b] = gid
+	}
+	return true
+}
+
 // remove cancels a row and drops it from the queue. An active transfer's file
 // is removed when its worker exits, so a write can never race the delete.
 pub fn (mut e Engine) remove(gid string, delete_file bool) {

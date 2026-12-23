@@ -67,6 +67,9 @@ row reaches `complete`.
 | `x` / `X` | remove the row / remove and delete its file |
 | `y` / `d` / `n` | in the remove prompt: keep file / delete file / cancel |
 | `r` | retry a failed row |
+| `J` / `K` | move a waiting row down / up |
+| `o` / `O` | open the finished file / its folder |
+| `c` | clear Done and Error rows |
 | `s` | cycle sort: added / name / size / speed |
 | `?` | toggle the full key help |
 | `q` | save the queue and quit |

@@ -353,6 +353,71 @@ fn (mut m Model) retry_selected() {
 	m.refresh()
 }
 
+// reorder_selected moves a waiting row and keeps the cursor on it.
+fn (mut m Model) reorder_selected(delta int) {
+	item := m.selected_item() or { return }
+	mut eng := m.engine
+	if eng.reorder(item.id, delta) {
+		m.refresh()
+		m.select_id(item.id)
+	} else {
+		m.status = 'cannot move ${item.name}'
+	}
+}
+
+// clear_finished drops Done and Error rows; files stay on disk.
+fn (mut m Model) clear_finished() {
+	mut eng := m.engine
+	ids := m.snap.items.filter(it.status == .complete || it.status == .failed).map(it.id)
+	for id in ids {
+		eng.remove(id, false)
+	}
+	m.status = 'cleared ${ids.len} finished row(s)'
+	m.refresh()
+}
+
+// open_target is the path an open action may use: the file itself, or its
+// folder, and only when it exists.
+fn open_target(path string, folder bool) ?string {
+	target := if folder { os.dir(path) } else { path }
+	if !os.exists(target) {
+		return none
+	}
+	return target
+}
+
+// spawn_open hands a path to the platform's opener without suspending the TUI.
+fn spawn_open(path string) {
+	mut program := ''
+	$if windows {
+		program = 'explorer.exe'
+	}
+	$if macos {
+		program = 'open'
+	}
+	$if linux {
+		program = 'xdg-open'
+	}
+	if program == '' {
+		return
+	}
+	mut process := os.new_process(program)
+	process.set_args([path])
+	process.run()
+	process.wait()
+	process.close()
+}
+
+fn (mut m Model) open_selected(folder bool) {
+	item := m.selected_item() or { return }
+	target := open_target(item.path, folder) or {
+		m.status = 'nothing to open yet'
+		return
+	}
+	spawn_open(target)
+	m.status = 'opened ${target}'
+}
+
 fn (mut m Model) request_remove(delete_file bool) {
 	item := m.selected_item() or { return }
 	if item.status == .active || item.status == .queued {
@@ -491,6 +556,11 @@ fn (mut m Model) handle_key(msg termkit.KeyMsg) (termkit.Model, termkit.Cmd) {
 		'x' { m.request_remove(false) }
 		'X' { m.request_remove(true) }
 		'r' { m.retry_selected() }
+		'J' { m.reorder_selected(1) }
+		'K' { m.reorder_selected(-1) }
+		'o' { m.open_selected(false) }
+		'O' { m.open_selected(true) }
+		'c' { m.clear_finished() }
 		'1', '2', '3', '4', '5' {
 			sections := all_sections()
 			idx := msg.key.int() - 1
